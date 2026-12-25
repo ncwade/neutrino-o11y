@@ -1,0 +1,32 @@
+# MLX LoRA configuration for mlx-community/Qwen3.5-4B-MLX-4bit on Apple M3 Pro (36 GB)
+# Provided as ready-to-run config (larger ~2.3 GB model). Clean synthetic data only.
+model: "mlx-community/Qwen3.5-4B-MLX-4bit"
+train: true
+fine_tune_type: lora
+data: "data/synth_o11y/mlx_4b"
+seed: 42
+num_layers: 16
+batch_size: 1
+iters: 300
+val_batches: 15
+learning_rate: 8.0e-5
+steps_per_report: 15
+steps_per_eval: 50
+resume_adapter_file: null
+adapter_path: "artifacts/adapters/qwen35-4b-o11y"
+save_every: 100
+test: true
+test_batches: 15
+max_seq_length: 3072
+grad_checkpoint: true
+grad_accumulation_steps: 4
+mask_prompt: true
+lr_schedule:
+  name: cosine_decay
+  warmup: 25
+  warmup_init: 1.0e-6
+  arguments: [8.0e-5, 300, 8.0e-6]
+lora_parameters:
+  rank: 16
+  dropout: 0.05
+  scale: 2.0

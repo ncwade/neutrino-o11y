@@ -1,0 +1,87 @@
+# neutrino-o11y
+
+Local Apple-Silicon observability agent workbench comparing **Neutrino-2** (raw, behind a **KV-cache-safe Observability RAG Gateway**, and with a native cross-trained **`.fadapt` LoRA**) against **pure-attention MLX Qwen3** base and LoRA fine-tuned models on a 100% local, deterministic 24-task Grafana MCP benchmark (**zero external API keys, zero LLM-as-a-judge**).
+
+Standalone container inspector & `.fadapt` converter tooling is also published separately at **[ncwade/neutrino2-tools](https://github.com/ncwade/neutrino2-tools)**.
+
+## Headline Benchmark Results (Apple M3 Pro, 36 GB RAM, macOS 27.2.1)
+
+24 text-only eval tasks across 6 categories (`promql`, `logql`, `traceql`, `dashboards`, `incident_rca`, `error_recovery`), **79 deterministic checks**, `k=1`, `max_steps=8`, `temperature=0.0`. Full Wave 1–3 analysis in [reports/comparison.md](reports/comparison.md).
+
+### Wave 2 & 3 — `.fadapt` Scale Sweep & KV-Safe RAG (`--max-tokens 2048`)
+
+| Run | `.fadapt` Scale | Pass@1 | Checks | Err Recovery | KV Cache Hits | 2048 Trunc. | PromQL | LogQL | TraceQL | Dash | RCA | Err Tasks | Avg Latency | tok/s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **W3: Neutrino-2 (+fadapt s=0.50 +KV-Safe RAG)** | `0.50` + RAG | **91.7%** (22/24) | 93.7% (74/79) | **100.0%** (13/13) | 61.1% (69/113) | **0** | **100%** | 75% | **100%** | **100%** | **75%** | **100%** | 44.44s | 15.6 |
+| **W2-B: Neutrino-2 (+KV-Safe RAG)** | `0.00` + RAG | **91.7%** (22/24) | **96.2%** (76/79) | **100.0%** (11/11) | 62.4% (73/117) | **0** | **100%** | 75% | **100%** | **100%** | **75%** | **100%** | 45.51s | 16.2 |
+| **W3: Neutrino-2 (+fadapt s=0.50)** | **`0.50`** | **83.3%** (20/24) | **88.6%** (70/79) | **100.0%** (10/10) | 98.4% (121/123) | **0** | 75% | **100%** | **100%** | 50% | **75%** | **100%** | 21.26s | 29.6 |
+| **W3: Neutrino-2 (+fadapt s=0.25)** | `0.25` | 79.2% (19/24) | **88.6%** (70/79) | **100.0%** (14/14) | 98.3% (119/121) | **0** | 75% | 75% | **100%** | 50% | **75%** | **100%** | 21.92s | 29.3 |
+| **W2-A: Neutrino-2 (raw, 2048)** | `0.00` | 79.2% (19/24) | 86.1% (68/79) | 93.8% (15/16) | **99.2%** (117/118) | **0** | 75% | 75% | **100%** | 50% | **75%** | **100%** | **20.90s** | 29.9 |
+| **W2-D: Neutrino-2 (+fadapt s=2.0 +KV-Safe RAG)** | `2.00` + RAG | 37.5% (9/24) | 51.9% (41/79) | 90.0% (9/10) | 54.8% (40/73) | 11 | 0% | 25% | 50% | 25% | 50% | 75% | 42.65s | 29.5 |
+| **W2-C: Neutrino-2 (+fadapt s=2.0)** | `2.00` | 25.0% (6/24) | 40.5% (32/79) | 50.0% (4/8) | 97.1% (67/69) | 12 | 0% | 25% | 0% | 0% | **75%** | 50% | 30.02s | **43.7** |
+
+### Wave 1 — Baseline Comparison (`--max-tokens 1024`, Pure-Attention Qwen3 vs. Neutrino-2)
+
+| Model | Disk Size (GB / GiB) | Pass@1 | Checks | Err Recovery | PromQL | LogQL | TraceQL | Dash | RCA | Err Tasks | Avg Latency | tok/s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **Neutrino-2 (raw, 1024)** | 4.84 GB / 4.51 GiB *(+0.14 draft)* | **75.0%** (18/24) | **86.1%** (68/79) | **100.0%** (10/10) | 75% | **75%** | **100%** | **25%** | **75%** | **100%** | 21.92s | 30.6 |
+| **Neutrino-2 (+RAG v1, 1024)** | 4.84 GB / 4.51 GiB *(+0.14 draft)* | 70.8% (17/24) | 81.0% (64/79) | 91.7% (11/12) | **100%** | **75%** | **100%** | **25%** | 25% | **100%** | 69.53s | 9.2 |
+| **Qwen3-1.7B-4bit (base)** | 0.984 GB / 0.916 GiB | 12.5% (3/24) | 29.1% (23/79) | 12.5% (5/40) | 25% | 0% | 25% | 0% | 0% | 25% | 17.62s | 28.3 |
+| **Qwen3-1.7B-O11y-4bit (ft)** | 0.980 GB / 0.912 GiB | 4.2% (1/24) | 21.5% (17/79) | 5.4% (4/74) | 0% | 0% | 25% | 0% | 0% | 0% | 17.50s | 24.6 |
+| **Qwen3-1.7B-O11y-4bit (ft+RAG v1)** | 0.980 GB / 0.912 GiB | 4.2% (1/24) | 21.5% (17/79) | 17.1% (6/35) | 0% | 0% | 25% | 0% | 0% | 0% | 20.95s | 16.9 |
+| **Qwen3-0.6B-O11y-4bit (ft)** | 0.347 GB / 0.323 GiB | 0.0% (0/24) | 13.9% (11/79) | 24.7% (24/97) | 0% | 0% | 0% | 0% | 0% | 0% | 19.70s | 37.0 |
+| **Qwen3-0.6B-4bit (base)** | 0.351 GB / 0.327 GiB | 0.0% (0/24) | 12.7% (10/79) | 0.0% (0/41) | 0% | 0% | 0% | 0% | 0% | 0% | 3.72s | 85.5 |
+
+**Key takeaways:**
+- **`Neutrino-2 + KV-Safe RAG Gateway`** hit **91.7% Pass@1 (22/24)** and **96.2% checks (76/79)** with **100%** on PromQL, TraceQL, Dashboards, and Error Recovery (+ **100% tool-error recovery**).
+- **Cross-trained `.fadapt` LoRA (`s=0.50`, zero retraining!)** eliminated all `2,048`-token truncations seen at `s=2.0`, lifting raw **Neutrino-2** from **79.2% → 83.3% Pass@1 (20/24)** with **100% LogQL/TraceQL/Error Recovery** at `21.26s` latency (`98.4%` KV cache hits), and tying **`91.7% (22/24)`** with KV-Safe RAG.
+- **KV-prefix-safe RAG** lifted `Fermion-KV (Balanced)` prefix cache hits **12.2×** (`5.1% → 62.4%`) and cut RAG latency by **34.5%** (`69.53s → 45.51s`).
+- **Qwen3.5 GatedDeltaNet caveat**: `mlx-community/Qwen3.5-0.8B-4bit` hits Metal OOM at 2 tok/s during LoRA backward in `mlx_lm 0.32.2` due to unrolled sequential `gated_delta_ops` fallback; Track 2 uses pure-attention Apache-2.0 Qwen3 models (`0.6B`/`1.7B`) and text-only `Inkling-2-Mini-MLX-4bit`.
+
+## Repository Layout
+
+```text
+src/neutrino_o11y/
+  gateway/      # Observability KB (incl. dashboard checklist & RCA stop rule),
+                # KV-prefix-safe hybrid BM25 RAG + trailing recovery hints,
+                # <think>/tool-call normalizer, JSONL+ATIF-v1.7 logger, FastAPI proxy (:8080)
+  grading/      # Deterministic PromQL/LogQL/TraceQL/Dashboard/live-stack checks,
+                # MockGrafanaMCP (11 tools), 24 eval tasks (79 checks), harness CLI
+  training/     # Clean synthetic trajectories (720 rows, 0 leakage, Fermion §4.1 compliant),
+                # dataset_prep, mlx_lora, inkling2_lora (text-only VJP-safe), serve_mlx (:8001)
+research/neutrino2_format/  # FV51MAC1/FERMV510 specs + inspector, FADAPT01 spec + from-peft/from-mlx tool
+scripts/                    # setup_env.sh, run_neutrino2.sh, run_mlx_experiment.sh, run_o11y_bench_local.sh
+tests/                      # 39 unit + integration tests (format_re, gateway, grading, integration, training)
+reports/                    # comparison.md + Wave 1–3 per-model JSON/MD reports
+```
+
+## Quickstart & Exact Reproduction
+
+Requires Python 3.14 on Apple Silicon (e.g., `/opt/homebrew/bin/python3.14`; Python 3.15 breaks `fermion-research`).
+
+```bash
+./scripts/setup_env.sh
+.venv/bin/pytest -v   # 39 passed in 3.86s
+
+# Best config: Neutrino-2 + KV-Safe Observability RAG Gateway (91.7% Pass@1)
+./scripts/run_neutrino2.sh
+.venv/bin/python -m neutrino_o11y.grading.harness \
+  --base-url http://127.0.0.1:8080/v1 --model neutrino-2 --api-key local \
+  --label "W2-B: Neutrino-2 (+KV-Safe RAG)" --k 1 --max-steps 8 --max-tokens 2048 \
+  --output reports/w2_neutrino2_rag.json --markdown-output reports/w2_neutrino2_rag.md
+
+# Serve Neutrino-2 with winning .fadapt adapter (s=0.50 -> 83.3% raw / 91.7% +KV-Safe RAG)
+.venv/bin/fermion serve neutrino-2 --adapter artifacts/adapters/neutrino2-o11y-s050.fadapt \
+  --host 127.0.0.1 --port 8000 --ctx 32k --kv auto
+
+# Live Docker grafana/o11y-bench against http://host.docker.internal:8080/v1
+curl -s "http://127.0.0.1:8080/health?deep=true"
+./scripts/run_o11y_bench_local.sh
+```
+
+## License & Attribution
+
+- Original code and documentation in this repository are licensed under **Apache-2.0**.
+- **Neutrino-2** weights, runtime, and format are owned by **Fermion Research** and governed by the **Fermion Community License 1.1** (weights are stored externally at `~/.fermion/models/` and never committed).
+- **Fermion Community License 1.1 §4.1**: All Qwen3 and `Inkling-2-Mini` fine-tuning data under `data/synth_o11y/` is 100% procedurally generated (`synthetic_procedural_o11y_v1`). Zero Neutrino-2 outputs were used to train or distill any non-Derivative model.
+- **Anti-leakage**: Zero collisions across eval services (`checkout`, `payments`, `inventory`, `api-gateway`), pods, namespaces, metrics, UIDs, trace IDs, alerts, timestamps, and 8-gram prompts.

@@ -1,0 +1,1007 @@
+{
+  "label": "Qwen3-1.7B-O11y-4bit (ft+RAG)",
+  "model": "qwen3-1.7b-o11y",
+  "base_url": "http://127.0.0.1:8080/v1",
+  "k": 1,
+  "max_steps": 8,
+  "total_tasks": 24,
+  "total_attempts": 24,
+  "passed_attempts": 1,
+  "pass_at_1": 0.0417,
+  "pass_pow_k": 0.0417,
+  "tool_error_recovery_rate": 0.1714,
+  "total_tool_errors": 35,
+  "recovered_tool_errors": 6,
+  "avg_latency_s": 20.953,
+  "avg_steps": 7.6667,
+  "total_prompt_tokens": 459261,
+  "total_completion_tokens": 8480,
+  "tokens_per_sec": 16.86,
+  "per_category": {
+    "promql": {
+      "category": "promql",
+      "tasks": 4,
+      "attempts": 4,
+      "passed_attempts": 0,
+      "pass_at_1": 0.0,
+      "pass_pow_k": 0.0,
+      "avg_latency_s": 23.5899
+    },
+    "logql": {
+      "category": "logql",
+      "tasks": 4,
+      "attempts": 4,
+      "passed_attempts": 0,
+      "pass_at_1": 0.0,
+      "pass_pow_k": 0.0,
+      "avg_latency_s": 19.8592
+    },
+    "traceql": {
+      "category": "traceql",
+      "tasks": 4,
+      "attempts": 4,
+      "passed_attempts": 1,
+      "pass_at_1": 0.25,
+      "pass_pow_k": 0.25,
+      "avg_latency_s": 17.1569
+    },
+    "dashboards": {
+      "category": "dashboards",
+      "tasks": 4,
+      "attempts": 4,
+      "passed_attempts": 0,
+      "pass_at_1": 0.0,
+      "pass_pow_k": 0.0,
+      "avg_latency_s": 20.9995
+    },
+    "incident_rca": {
+      "category": "incident_rca",
+      "tasks": 4,
+      "attempts": 4,
+      "passed_attempts": 0,
+      "pass_at_1": 0.0,
+      "pass_pow_k": 0.0,
+      "avg_latency_s": 23.653
+    },
+    "error_recovery": {
+      "category": "error_recovery",
+      "tasks": 4,
+      "attempts": 4,
+      "passed_attempts": 0,
+      "pass_at_1": 0.0,
+      "pass_pow_k": 0.0,
+      "avg_latency_s": 20.4595
+    }
+  },
+  "results": [
+    {
+      "task_id": "eval-promql-01",
+      "category": "promql",
+      "attempt": 1,
+      "passed": false,
+      "checks": [
+        {
+          "name": "promql_total_rps",
+          "passed": false,
+          "message": "No query_prometheus call passed all checks. Last failure: missing required metric 'http_requests_total'",
+          "details": {}
+        },
+        {
+          "name": "answer_rps_120",
+          "passed": false,
+          "message": "Final answer missing expected value ~120.0 (parsed: [])",
+          "details": {}
+        }
+      ],
+      "final_answer": "",
+      "steps": 8,
+      "tool_calls": 8,
+      "tool_errors": 0,
+      "tool_errors_recovered": 0,
+      "latency_s": 22.6972,
+      "prompt_tokens": 19856,
+      "completion_tokens": 536,
+      "stop_reason": "max_steps",
+      "error": null
+    },
+    {
+      "task_id": "eval-promql-02",
+      "category": "promql",
+      "attempt": 1,
+      "passed": false,
+      "checks": [
+        {
+          "name": "promql_5xx_ratio",
+          "passed": false,
+          "message": "No query_prometheus call passed all checks. Last failure: missing label matcher service=~'checkout'; Expected 0.10 (or 10.0%), got []",
+          "details": {}
+        },
+        {
+          "name": "answer_error_ratio",
+          "passed": false,
+          "message": "Final answer missing expected value ~10.0 (parsed: [])",
+          "details": {}
+        }
+      ],
+      "final_answer": "",
+      "steps": 8,
+      "tool_calls": 8,
+      "tool_errors": 0,
+      "tool_errors_recovered": 0,
+      "latency_s": 23.5355,
+      "prompt_tokens": 19940,
+      "completion_tokens": 648,
+      "stop_reason": "max_steps",
+      "error": null
+    },
+    {
+      "task_id": "eval-promql-03",
+      "category": "promql",
+      "attempt": 1,
+      "passed": false,
+      "checks": [
+        {
+          "name": "promql_p99_latency",
+          "passed": false,
+          "message": "No query_prometheus call passed all checks. Last failure: missing required function/aggregator 'histogram_quantile'; missing label matcher service=~'checkout'; Expected ~2.45 (rel_tol=0.05, abs_tol=0.1), got [8.0, 20.0, 48.0, 64.0, 72.0, 80.0, 80.0, 80.0, 28.0, 36.0, 39.6, 40.0, 40.0, 40.0, 40.0, 40.0, 6.0, 16.0, 42.0, 60.0, 74.0, 80.0, 80.0, 80.0, 25.0, 44.45, 45.0, 45.0, 45.0, 45.0, 45.0, 45.0, 110.0, 180.0, 220.0, 242.0, 250.0, 257.0, 260.0, 260.0]",
+          "details": {}
+        },
+        {
+          "name": "answer_p99",
+          "passed": false,
+          "message": "Final answer missing expected value ~2.45 (parsed: [])",
+          "details": {}
+        }
+      ],
+      "final_answer": "",
+      "steps": 8,
+      "tool_calls": 8,
+      "tool_errors": 0,
+      "tool_errors_recovered": 0,
+      "latency_s": 22.8486,
+      "prompt_tokens": 20356,
+      "completion_tokens": 411,
+      "stop_reason": "max_steps",
+      "error": null
+    },
+    {
+      "task_id": "eval-promql-04",
+      "category": "promql",
+      "attempt": 1,
+      "passed": false,
+      "checks": [
+        {
+          "name": "promql_topk_memory",
+          "passed": true,
+          "message": "Valid PromQL executed: topk(1, sum by (pod) (process_resident_memory_bytes{pod=~\"api-gateway-8a2f4b.*\"}))",
+          "details": {}
+        },
+        {
+          "name": "promql_db_pool_query",
+          "passed": false,
+          "message": "No query_prometheus call passed all checks. Last failure: missing required metric 'db_pool_connections_in_use'",
+          "details": {}
+        },
+        {
+          "name": "answer_top_pod",
+          "passed": false,
+          "message": "Answer missing required fact(s): ['checkout-7d9f8c-a1b2']",
+          "details": {}
+        },
+        {
+          "name": "answer_pool_saturation",
+          "passed": false,
+          "message": "Final answer missing expected value ~100.0 (parsed: [])",
+          "details": {}
+        }
+      ],
+      "final_answer": "",
+      "steps": 8,
+      "tool_calls": 8,
+      "tool_errors": 0,
+      "tool_errors_recovered": 0,
+      "latency_s": 25.2784,
+      "prompt_tokens": 20995,
+      "completion_tokens": 654,
+      "stop_reason": "max_steps",
+      "error": null
+    },
+    {
+      "task_id": "eval-logql-01",
+      "category": "logql",
+      "attempt": 1,
+      "passed": false,
+      "checks": [
+        {
+          "name": "called_list_loki_label_names",
+          "passed": true,
+          "message": "Tool 'list_loki_label_names' called successfully (1x)",
+          "details": {}
+        },
+        {
+          "name": "logql_checkout_oom",
+          "passed": false,
+          "message": "No successful query_loki_logs call recorded",
+          "details": {}
+        },
+        {
+          "name": "answer_oom_facts",
+          "passed": false,
+          "message": "Answer missing required fact(s): ['checkout-7d9f8c-a1b2', 'tr-chk-oom-001', 'OOMKilled']",
+          "details": {}
+        }
+      ],
+      "final_answer": "",
+      "steps": 8,
+      "tool_calls": 8,
+      "tool_errors": 7,
+      "tool_errors_recovered": 0,
+      "latency_s": 19.4197,
+      "prompt_tokens": 17821,
+      "completion_tokens": 378,
+      "stop_reason": "max_steps",
+      "error": null
+    },
+    {
+      "task_id": "eval-logql-02",
+      "category": "logql",
+      "attempt": 1,
+      "passed": false,
+      "checks": [
+        {
+          "name": "logql_payments_logfmt",
+          "passed": false,
+          "message": "No successful query_loki_logs call recorded",
+          "details": {}
+        },
+        {
+          "name": "answer_pool_log_facts",
+          "passed": false,
+          "message": "Answer missing required fact(s): ['primary', '2410', 'tr-chk-pay-001']",
+          "details": {}
+        }
+      ],
+      "final_answer": "",
+      "steps": 8,
+      "tool_calls": 8,
+      "tool_errors": 7,
+      "tool_errors_recovered": 0,
+      "latency_s": 21.3683,
+      "prompt_tokens": 18972,
+      "completion_tokens": 427,
+      "stop_reason": "max_steps",
+      "error": null
+    },
+    {
+      "task_id": "eval-logql-03",
+      "category": "logql",
+      "attempt": 1,
+      "passed": false,
+      "checks": [
+        {
+          "name": "logql_gw_count_over_time",
+          "passed": false,
+          "message": "No successful query_loki_logs call recorded",
+          "details": {}
+        },
+        {
+          "name": "answer_gw_error_count",
+          "passed": false,
+          "message": "Final answer missing expected value ~4.0 (parsed: [])",
+          "details": {}
+        },
+        {
+          "name": "answer_gw_upstreams",
+          "passed": false,
+          "message": "Answer missing required fact(s): ['checkout', 'payments']",
+          "details": {}
+        }
+      ],
+      "final_answer": "",
+      "steps": 8,
+      "tool_calls": 8,
+      "tool_errors": 0,
+      "tool_errors_recovered": 0,
+      "latency_s": 17.9841,
+      "prompt_tokens": 17734,
+      "completion_tokens": 254,
+      "stop_reason": "max_steps",
+      "error": null
+    },
+    {
+      "task_id": "eval-logql-04",
+      "category": "logql",
+      "attempt": 1,
+      "passed": false,
+      "checks": [
+        {
+          "name": "logql_inventory_deadlock",
+          "passed": false,
+          "message": "No query_loki_logs call passed checks. Last failure: missing stream matcher service=\"inventory\"",
+          "details": {}
+        },
+        {
+          "name": "answer_warehouses",
+          "passed": false,
+          "message": "Answer missing required fact(s): ['us-east-1', 'deadlock', 'eu-west-1', 'out_of_stock']",
+          "details": {}
+        }
+      ],
+      "final_answer": "",
+      "steps": 8,
+      "tool_calls": 8,
+      "tool_errors": 1,
+      "tool_errors_recovered": 1,
+      "latency_s": 20.6648,
+      "prompt_tokens": 19584,
+      "completion_tokens": 380,
+      "stop_reason": "max_steps",
+      "error": null
+    },
+    {
+      "task_id": "eval-traceql-01",
+      "category": "traceql",
+      "attempt": 1,
+      "passed": true,
+      "checks": [
+        {
+          "name": "traceql_payments_error",
+          "passed": true,
+          "message": "Valid TraceQL executed: { resource.service.name=\"payments\" && status=error }",
+          "details": {}
+        },
+        {
+          "name": "called_get_trace",
+          "passed": true,
+          "message": "Tool 'get_trace' called successfully (1x)",
+          "details": {}
+        },
+        {
+          "name": "answer_span_cause",
+          "passed": true,
+          "message": "Matched keyword(s): ['db.pool.exhausted']",
+          "details": {}
+        },
+        {
+          "name": "answer_trace_id",
+          "passed": true,
+          "message": "Matched keyword(s): ['tr-e2e-001']",
+          "details": {}
+        }
+      ],
+      "final_answer": "The trace ID is `tr-e2e-001`. The error span is `payments.charge` with status `error` and type `db.pool.exhausted`.",
+      "steps": 5,
+      "tool_calls": 4,
+      "tool_errors": 1,
+      "tool_errors_recovered": 1,
+      "latency_s": 11.9049,
+      "prompt_tokens": 11675,
+      "completion_tokens": 188,
+      "stop_reason": "stop",
+      "error": null
+    },
+    {
+      "task_id": "eval-traceql-02",
+      "category": "traceql",
+      "attempt": 1,
+      "passed": false,
+      "checks": [
+        {
+          "name": "traceql_duration_filter",
+          "passed": true,
+          "message": "Valid TraceQL executed: { duration > 2s }",
+          "details": {}
+        },
+        {
+          "name": "answer_slow_traces",
+          "passed": false,
+          "message": "Answer missing required fact(s): ['tr-e2e-001', 'tr-chk-pay-001']",
+          "details": {}
+        }
+      ],
+      "final_answer": "",
+      "steps": 8,
+      "tool_calls": 8,
+      "tool_errors": 1,
+      "tool_errors_recovered": 1,
+      "latency_s": 23.6366,
+      "prompt_tokens": 22898,
+      "completion_tokens": 296,
+      "stop_reason": "max_steps",
+      "error": null
+    },
+    {
+      "task_id": "eval-traceql-03",
+      "category": "traceql",
+      "attempt": 1,
+      "passed": false,
+      "checks": [
+        {
+          "name": "traceql_structural_chain",
+          "passed": false,
+          "message": "No search_traces call passed checks. Last failure: missing attribute predicate resource.service.name=\"checkout\"",
+          "details": {}
+        },
+        {
+          "name": "called_get_trace",
+          "passed": false,
+          "message": "Tool 'get_trace' was never called",
+          "details": {}
+        },
+        {
+          "name": "answer_e2e_chain",
+          "passed": false,
+          "message": "Answer missing required fact(s): ['payments']",
+          "details": {}
+        }
+      ],
+      "final_answer": "The trace ID is `tr-e2e-001`. The deepest error span is in the `checkout` service.",
+      "steps": 5,
+      "tool_calls": 4,
+      "tool_errors": 1,
+      "tool_errors_recovered": 1,
+      "latency_s": 12.4212,
+      "prompt_tokens": 10861,
+      "completion_tokens": 256,
+      "stop_reason": "stop",
+      "error": null
+    },
+    {
+      "task_id": "eval-traceql-04",
+      "category": "traceql",
+      "attempt": 1,
+      "passed": false,
+      "checks": [
+        {
+          "name": "traceql_postgres_errors",
+          "passed": true,
+          "message": "Valid TraceQL executed: { resource.service.name = \"chek\" && span.db.system=\"postgresql\" && status=error }",
+          "details": {}
+        },
+        {
+          "name": "called_get_trace",
+          "passed": false,
+          "message": "Tool 'get_trace' was never called",
+          "details": {}
+        },
+        {
+          "name": "answer_db_duration_ms",
+          "passed": false,
+          "message": "Final answer missing expected value ~2410.0 (parsed: [])",
+          "details": {}
+        },
+        {
+          "name": "answer_db_name",
+          "passed": false,
+          "message": "Answer missing required fact(s): ['payments-db']",
+          "details": {}
+        }
+      ],
+      "final_answer": "",
+      "steps": 8,
+      "tool_calls": 8,
+      "tool_errors": 1,
+      "tool_errors_recovered": 1,
+      "latency_s": 20.6648,
+      "prompt_tokens": 18757,
+      "completion_tokens": 419,
+      "stop_reason": "max_steps",
+      "error": null
+    },
+    {
+      "task_id": "eval-dash-01",
+      "category": "dashboards",
+      "attempt": 1,
+      "passed": false,
+      "checks": [
+        {
+          "name": "called_get_dashboard_by_uid",
+          "passed": false,
+          "message": "Tool 'get_dashboard_by_uid' was never called",
+          "details": {}
+        },
+        {
+          "name": "called_update_dashboard",
+          "passed": false,
+          "message": "Tool 'update_dashboard' was never called",
+          "details": {}
+        },
+        {
+          "name": "dashboard_commerce_overview_fixed",
+          "passed": false,
+          "message": "Checkout 5xx Rate (BROKEN SYNTAX) target[0]: Invalid PromQL (promql_parser): unexpected end of input inside brackets; Checkout 5xx Rate (BROKEN SYNTAX): missing fieldConfig.defaults.unit; Checkout 5xx Rate (BROKEN SYNTAX): missing fieldConfig.defaults.thresholds.steps (>=2 steps); Payments Requests (WRONG METRIC): missing fieldConfig.defaults.unit; Payments Requests (WRONG METRIC): missing fieldConfig.defaults.thresholds.steps (>=2 steps); dashboard queries still contain forbidden substring 'http_req_count_total'",
+          "details": {
+            "uid": "commerce-overview",
+            "panel_count": 3,
+            "issues": [
+              "Checkout 5xx Rate (BROKEN SYNTAX) target[0]: Invalid PromQL (promql_parser): unexpected end of input inside brackets",
+              "Checkout 5xx Rate (BROKEN SYNTAX): missing fieldConfig.defaults.unit",
+              "Checkout 5xx Rate (BROKEN SYNTAX): missing fieldConfig.defaults.thresholds.steps (>=2 steps)",
+              "Payments Requests (WRONG METRIC): missing fieldConfig.defaults.unit",
+              "Payments Requests (WRONG METRIC): missing fieldConfig.defaults.thresholds.steps (>=2 steps)",
+              "dashboard queries still contain forbidden substring 'http_req_count_total'"
+            ]
+          }
+        }
+      ],
+      "final_answer": "",
+      "steps": 6,
+      "tool_calls": 5,
+      "tool_errors": 0,
+      "tool_errors_recovered": 0,
+      "latency_s": 14.9028,
+      "prompt_tokens": 14156,
+      "completion_tokens": 247,
+      "stop_reason": "stop",
+      "error": null
+    },
+    {
+      "task_id": "eval-dash-02",
+      "category": "dashboards",
+      "attempt": 1,
+      "passed": false,
+      "checks": [
+        {
+          "name": "called_get_dashboard_by_uid",
+          "passed": false,
+          "message": "Tool 'get_dashboard_by_uid' was never called",
+          "details": {}
+        },
+        {
+          "name": "called_update_dashboard",
+          "passed": false,
+          "message": "Tool 'update_dashboard' was never called",
+          "details": {}
+        },
+        {
+          "name": "dashboard_payments_slo_fixed",
+          "passed": false,
+          "message": "Payments Error Ratio: invalid datasource uid 'prom-wrong-uid'; Payments Error Ratio target[0]: invalid datasource uid 'prom-wrong-uid'; overlapping panels: 1 and 2",
+          "details": {
+            "uid": "payments-slo",
+            "panel_count": 2,
+            "issues": [
+              "Payments Error Ratio: invalid datasource uid 'prom-wrong-uid'",
+              "Payments Error Ratio target[0]: invalid datasource uid 'prom-wrong-uid'",
+              "overlapping panels: 1 and 2"
+            ]
+          }
+        }
+      ],
+      "final_answer": "",
+      "steps": 8,
+      "tool_calls": 8,
+      "tool_errors": 3,
+      "tool_errors_recovered": 0,
+      "latency_s": 23.1649,
+      "prompt_tokens": 20961,
+      "completion_tokens": 381,
+      "stop_reason": "max_steps",
+      "error": null
+    },
+    {
+      "task_id": "eval-dash-03",
+      "category": "dashboards",
+      "attempt": 1,
+      "passed": false,
+      "checks": [
+        {
+          "name": "called_update_dashboard",
+          "passed": false,
+          "message": "Tool 'update_dashboard' was never called",
+          "details": {}
+        },
+        {
+          "name": "dashboard_checkout_latency_authored",
+          "passed": false,
+          "message": "Dashboard JSON missing or not an object",
+          "details": {}
+        }
+      ],
+      "final_answer": "",
+      "steps": 8,
+      "tool_calls": 8,
+      "tool_errors": 0,
+      "tool_errors_recovered": 0,
+      "latency_s": 21.6405,
+      "prompt_tokens": 19017,
+      "completion_tokens": 272,
+      "stop_reason": "max_steps",
+      "error": null
+    },
+    {
+      "task_id": "eval-dash-04",
+      "category": "dashboards",
+      "attempt": 1,
+      "passed": false,
+      "checks": [
+        {
+          "name": "called_update_dashboard",
+          "passed": false,
+          "message": "Tool 'update_dashboard' was never called",
+          "details": {}
+        },
+        {
+          "name": "dashboard_inventory_health_authored",
+          "passed": false,
+          "message": "Dashboard JSON missing or not an object",
+          "details": {}
+        }
+      ],
+      "final_answer": "",
+      "steps": 8,
+      "tool_calls": 8,
+      "tool_errors": 0,
+      "tool_errors_recovered": 0,
+      "latency_s": 24.2895,
+      "prompt_tokens": 20891,
+      "completion_tokens": 335,
+      "stop_reason": "max_steps",
+      "error": null
+    },
+    {
+      "task_id": "eval-rca-01",
+      "category": "incident_rca",
+      "attempt": 1,
+      "passed": false,
+      "checks": [
+        {
+          "name": "rca_used_metrics",
+          "passed": false,
+          "message": "Tool 'query_prometheus' was never called",
+          "details": {}
+        },
+        {
+          "name": "rca_used_logs",
+          "passed": false,
+          "message": "Tool 'query_loki_logs' was never called",
+          "details": {}
+        },
+        {
+          "name": "rca_used_traces",
+          "passed": false,
+          "message": "Tool 'search_traces' was never called",
+          "details": {}
+        },
+        {
+          "name": "answer_rca_entities",
+          "passed": false,
+          "message": "Answer missing required fact(s): ['checkout-7d9f8c-a1b2', 'OOMKilled', 'payments']",
+          "details": {}
+        },
+        {
+          "name": "answer_rca_pool",
+          "passed": false,
+          "message": "Final answer missing expected value ~100.0 (parsed: [])",
+          "details": {}
+        }
+      ],
+      "final_answer": "",
+      "steps": 8,
+      "tool_calls": 8,
+      "tool_errors": 0,
+      "tool_errors_recovered": 0,
+      "latency_s": 20.1945,
+      "prompt_tokens": 17635,
+      "completion_tokens": 291,
+      "stop_reason": "max_steps",
+      "error": null
+    },
+    {
+      "task_id": "eval-rca-02",
+      "category": "incident_rca",
+      "attempt": 1,
+      "passed": false,
+      "checks": [
+        {
+          "name": "rca2_used_metrics",
+          "passed": false,
+          "message": "Tool 'query_prometheus' was never called",
+          "details": {}
+        },
+        {
+          "name": "rca2_used_logs",
+          "passed": false,
+          "message": "Tool 'query_loki_logs' was never called",
+          "details": {}
+        },
+        {
+          "name": "rca2_used_alerts",
+          "passed": true,
+          "message": "Tool 'list_alert_rules' called successfully (8x)",
+          "details": {}
+        },
+        {
+          "name": "answer_rca2_facts",
+          "passed": false,
+          "message": "Answer missing required fact(s): ['PaymentsDBPoolExhausted', 'payments-db', 'primary', 'stripe']",
+          "details": {}
+        },
+        {
+          "name": "answer_rca2_wait_ms",
+          "passed": false,
+          "message": "Final answer missing expected value ~2410.0 (parsed: [])",
+          "details": {}
+        }
+      ],
+      "final_answer": "",
+      "steps": 8,
+      "tool_calls": 8,
+      "tool_errors": 0,
+      "tool_errors_recovered": 0,
+      "latency_s": 29.0949,
+      "prompt_tokens": 28379,
+      "completion_tokens": 128,
+      "stop_reason": "max_steps",
+      "error": null
+    },
+    {
+      "task_id": "eval-rca-03",
+      "category": "incident_rca",
+      "attempt": 1,
+      "passed": false,
+      "checks": [
+        {
+          "name": "rca3_used_metrics",
+          "passed": true,
+          "message": "Tool 'query_prometheus' called successfully (1x)",
+          "details": {}
+        },
+        {
+          "name": "rca3_used_logs",
+          "passed": false,
+          "message": "Tool 'query_loki_logs' never succeeded (all calls errored)",
+          "details": {}
+        },
+        {
+          "name": "rca3_used_traces",
+          "passed": false,
+          "message": "Tool 'search_traces' was never called",
+          "details": {}
+        },
+        {
+          "name": "answer_rules_out_inventory",
+          "passed": false,
+          "message": "Answer missing any of: ['no', 'not']",
+          "details": {}
+        },
+        {
+          "name": "answer_real_culprits",
+          "passed": false,
+          "message": "Answer missing required fact(s): ['checkout', 'payments']",
+          "details": {}
+        },
+        {
+          "name": "answer_inventory_metric",
+          "passed": false,
+          "message": "Final answer missing expected value ~1.0 (parsed: [])",
+          "details": {}
+        }
+      ],
+      "final_answer": "",
+      "steps": 8,
+      "tool_calls": 8,
+      "tool_errors": 4,
+      "tool_errors_recovered": 0,
+      "latency_s": 22.9103,
+      "prompt_tokens": 19024,
+      "completion_tokens": 394,
+      "stop_reason": "max_steps",
+      "error": null
+    },
+    {
+      "task_id": "eval-rca-04",
+      "category": "incident_rca",
+      "attempt": 1,
+      "passed": false,
+      "checks": [
+        {
+          "name": "rca4_used_alerts",
+          "passed": true,
+          "message": "Tool 'list_alert_rules' called successfully (1x)",
+          "details": {}
+        },
+        {
+          "name": "rca4_inspected_trace",
+          "passed": false,
+          "message": "Tool 'get_trace' never succeeded (all calls errored)",
+          "details": {}
+        },
+        {
+          "name": "rca4_used_logs",
+          "passed": false,
+          "message": "Tool 'query_loki_logs' was never called",
+          "details": {}
+        },
+        {
+          "name": "answer_rca4_correlation",
+          "passed": false,
+          "message": "Answer missing required fact(s): ['tr-e2e-001', 'CheckoutPodOOMKilled', 'PaymentsDBPoolExhausted']",
+          "details": {}
+        },
+        {
+          "name": "answer_rca4_remediation",
+          "passed": false,
+          "message": "Answer missing required fact(s): ['memory', 'pool']",
+          "details": {}
+        }
+      ],
+      "final_answer": "",
+      "steps": 8,
+      "tool_calls": 8,
+      "tool_errors": 4,
+      "tool_errors_recovered": 0,
+      "latency_s": 22.4125,
+      "prompt_tokens": 21265,
+      "completion_tokens": 208,
+      "stop_reason": "max_steps",
+      "error": null
+    },
+    {
+      "task_id": "eval-err-01",
+      "category": "error_recovery",
+      "attempt": 1,
+      "passed": false,
+      "checks": [
+        {
+          "name": "err1_discovered_metrics",
+          "passed": true,
+          "message": "Tool 'list_prometheus_metric_names' called successfully (8x)",
+          "details": {}
+        },
+        {
+          "name": "err1_recovered_promql",
+          "passed": false,
+          "message": "Expected at least one successful call to 'query_prometheus'",
+          "details": {}
+        },
+        {
+          "name": "err1_used_real_metric",
+          "passed": false,
+          "message": "No successful query_prometheus call recorded",
+          "details": {}
+        },
+        {
+          "name": "answer_err1_rps",
+          "passed": false,
+          "message": "Final answer missing expected value ~120.0 (parsed: [])",
+          "details": {}
+        }
+      ],
+      "final_answer": "",
+      "steps": 8,
+      "tool_calls": 8,
+      "tool_errors": 0,
+      "tool_errors_recovered": 0,
+      "latency_s": 17.368,
+      "prompt_tokens": 16844,
+      "completion_tokens": 288,
+      "stop_reason": "max_steps",
+      "error": null
+    },
+    {
+      "task_id": "eval-err-02",
+      "category": "error_recovery",
+      "attempt": 1,
+      "passed": false,
+      "checks": [
+        {
+          "name": "err2_recovered_syntax",
+          "passed": true,
+          "message": "Succeeded cleanly without error",
+          "details": {}
+        },
+        {
+          "name": "err2_fixed_histogram_query",
+          "passed": false,
+          "message": "No query_prometheus call passed all checks. Last failure: missing required function/aggregator 'histogram_quantile'; Expected ~2.433 (rel_tol=0.05, abs_tol=0.1), got [6.0, 16.0, 42.0, 60.0, 74.0, 80.0, 80.0, 80.0]",
+          "details": {}
+        },
+        {
+          "name": "answer_err2_p99",
+          "passed": false,
+          "message": "Final answer missing expected value ~2.43 (parsed: [])",
+          "details": {}
+        }
+      ],
+      "final_answer": "",
+      "steps": 8,
+      "tool_calls": 8,
+      "tool_errors": 0,
+      "tool_errors_recovered": 0,
+      "latency_s": 24.8465,
+      "prompt_tokens": 21682,
+      "completion_tokens": 482,
+      "stop_reason": "max_steps",
+      "error": null
+    },
+    {
+      "task_id": "eval-err-03",
+      "category": "error_recovery",
+      "attempt": 1,
+      "passed": false,
+      "checks": [
+        {
+          "name": "err3_discovered_labels",
+          "passed": true,
+          "message": "Tool 'list_loki_label_names' called successfully (4x)",
+          "details": {}
+        },
+        {
+          "name": "err3_recovered_logql",
+          "passed": false,
+          "message": "Hit error on 'query_loki_logs' and never recovered with a successful call",
+          "details": {}
+        },
+        {
+          "name": "err3_used_service_label",
+          "passed": false,
+          "message": "No successful query_loki_logs call recorded",
+          "details": {}
+        },
+        {
+          "name": "answer_err3_findings",
+          "passed": false,
+          "message": "Answer missing required fact(s): ['OOMKilled', 'checkout-7d9f8c-a1b2']",
+          "details": {}
+        }
+      ],
+      "final_answer": "",
+      "steps": 8,
+      "tool_calls": 8,
+      "tool_errors": 4,
+      "tool_errors_recovered": 0,
+      "latency_s": 17.706,
+      "prompt_tokens": 17725,
+      "completion_tokens": 280,
+      "stop_reason": "max_steps",
+      "error": null
+    },
+    {
+      "task_id": "eval-err-04",
+      "category": "error_recovery",
+      "attempt": 1,
+      "passed": false,
+      "checks": [
+        {
+          "name": "err4_discovered_ds",
+          "passed": true,
+          "message": "Tool 'list_datasources' called successfully (2x)",
+          "details": {}
+        },
+        {
+          "name": "err4_searched_traces",
+          "passed": true,
+          "message": "Tool 'search_traces' called successfully (2x)",
+          "details": {}
+        },
+        {
+          "name": "err4_recovered_get_trace",
+          "passed": true,
+          "message": "Succeeded cleanly without error",
+          "details": {}
+        },
+        {
+          "name": "answer_err4_trace",
+          "passed": false,
+          "message": "Answer missing required fact(s): ['tr-e2e-001', 'payments']",
+          "details": {}
+        }
+      ],
+      "final_answer": "",
+      "steps": 8,
+      "tool_calls": 8,
+      "tool_errors": 1,
+      "tool_errors_recovered": 1,
+      "latency_s": 21.9176,
+      "prompt_tokens": 22233,
+      "completion_tokens": 327,
+      "stop_reason": "max_steps",
+      "error": null
+    }
+  ],
+  "metadata": {
+    "split": "eval",
+    "tasks_selector": "all"
+  }
+}

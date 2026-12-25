@@ -1,0 +1,33 @@
+# MLX LoRA configuration for mlx-community/Qwen3-1.7B-4bit on Apple M3 Pro (36 GB)
+# Pure-attention Apache-2.0 base (chosen over Qwen3.5 due to GatedDeltaNet backward OOM in mlx_lm 0.32.2).
+# Clean synthetic Grafana MCP observability trajectories only (Fermion §4.1 compliant).
+model: "mlx-community/Qwen3-1.7B-4bit"
+train: true
+fine_tune_type: lora
+data: "data/synth_o11y/mlx_qwen3_1.7b"
+seed: 42
+num_layers: 16
+batch_size: 2
+iters: 150
+val_batches: 16
+learning_rate: 1.0e-4
+steps_per_report: 15
+steps_per_eval: 50
+resume_adapter_file: null
+adapter_path: "artifacts/adapters/qwen3-1.7b-o11y"
+save_every: 75
+test: true
+test_batches: 16
+max_seq_length: 3072
+grad_checkpoint: true
+grad_accumulation_steps: 2
+mask_prompt: true
+lr_schedule:
+  name: cosine_decay
+  warmup: 15
+  warmup_init: 1.0e-6
+  arguments: [1.0e-4, 150, 1.0e-5]
+lora_parameters:
+  rank: 16
+  dropout: 0.05
+  scale: 2.0

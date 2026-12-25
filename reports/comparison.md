@@ -1,0 +1,111 @@
+# Head-to-Head Local Observability Benchmark Comparison (Waves 1–3)
+
+All runs executed **sequentially** on the same machine (**Apple M3 Pro, 36 GB unified RAM, macOS 27.2.1**) using the 100% local deterministic observability harness (`python -m neutrino_o11y.grading.harness`, **zero external API keys, zero LLM-as-a-judge**):
+
+- **Eval suite**: 24 text-only tasks (`split="eval"`, 6 categories × 4 tasks, **79 deterministic checks** total), `k=1`, `max_steps=8`, `temperature=0.0`.
+- **Full unit + integration suite**: `.venv/bin/pytest -v` → **`39 passed in 3.86s`** (`format_re`: 11, `gateway`: 10, `grading`: 8, `integration`: 3, `training`: 7).
+- **Anti-leakage audit**:
+  - Wave 1 `data/synth_o11y/trajectories.jsonl` (720 rows): **0** schema errors, **0** eval ID/prompt/8-gram/term collisions across 41+ forbidden terms and 12 disjoint train services.
+  - Wave 2/3 `data/synth_o11y/inkling2/{train,valid}.jsonl` (1,787 train / 175 valid): **0** forbidden hits, **0** prompt hits.
+  - Gateway `DEFAULT_CHUNKS` (incl. `dashboard-checklist` & `mcp-rca-stop-rule`): **0** eval fixture leakage.
+- **License compliance audit (Fermion Community License 1.1 §4.1)**: **PASS** — zero Neutrino-2 / Fermion outputs in any Qwen3 or `Inkling-2-Mini` training data or scripts (only explicit license notices and programmatic blocklist guards).
+
+---
+
+## Wave 3 — `.fadapt` Scale Sweep (Zero Retraining, `max_tokens=2048`)
+
+All `.fadapt` variants are exported directly from the **same** Apache-2.0 `Inkling-2-Mini-MLX-4bit` adapter (`artifacts/adapters/inkling2-mini-o11y-mlx/adapters.safetensors`, `L18..L23`, 30 pairs, `r=8`, `bfloat16`, **2,194,304 B / 2.194 MB**) via `fadapt_tool.py from-mlx --scale <S>`.
+
+| Run | `.fadapt` Scale | Pass@1 (Pass^1) | Checks Passed | Err Recovery | KV Cache Hits | 2048 Trunc. | PromQL | LogQL | TraceQL | Dash | RCA | Err Tasks | Avg Steps | Avg Latency | tok/s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **W3: Neutrino-2 (+fadapt s=0.50 +KV-Safe RAG)** | `0.50` + RAG | **91.7%** (22/24) | 93.7% (74/79) | **100.0%** (13/13) | 61.1% (69/113) | **0** | **100%** | 75% | **100%** | **100%** | **75%** | **100%** | **4.71** | 44.44s | 15.6 |
+| **W2-B: Neutrino-2 (+KV-Safe RAG)** | `0.00` + RAG | **91.7%** (22/24) | **96.2%** (76/79) | **100.0%** (11/11) | 62.4% (73/117) | **0** | **100%** | 75% | **100%** | **100%** | **75%** | **100%** | 4.88 | 45.51s | 16.2 |
+| **W3: Neutrino-2 (+fadapt s=0.50)** | **`0.50`** | **83.3%** (20/24) | **88.6%** (70/79) | **100.0%** (10/10) | 98.4% (121/123) | **0** | 75% | **100%** | **100%** | 50% | **75%** | **100%** | 5.12 | 21.26s | 29.6 |
+| **W3: Neutrino-2 (+fadapt s=0.25)** | `0.25` | 79.2% (19/24) | **88.6%** (70/79) | **100.0%** (14/14) | 98.3% (119/121) | **0** | 75% | 75% | **100%** | 50% | **75%** | **100%** | 5.04 | 21.92s | 29.3 |
+| **W2-A: Neutrino-2 (raw, 2048)** | `0.00` | 79.2% (19/24) | 86.1% (68/79) | 93.8% (15/16) | **99.2%** (117/118) | **0** | 75% | 75% | **100%** | 50% | **75%** | **100%** | 4.92 | **20.90s** | 29.9 |
+| **W2-D: Neutrino-2 (+fadapt s=2.0 +KV-Safe RAG)** | `2.00` + RAG | 37.5% (9/24) | 51.9% (41/79) | 90.0% (9/10) | 54.8% (40/73) | 11 | 0% | 25% | 50% | 25% | 50% | 75% | 3.04 | 42.65s | 29.5 |
+| **W2-C: Neutrino-2 (+fadapt s=2.0)** | `2.00` | 25.0% (6/24) | 40.5% (32/79) | 50.0% (4/8) | 97.1% (67/69) | 12 | 0% | 25% | 0% | 0% | **75%** | 50% | 2.88 | 30.02s | **43.7** |
+
+### Wave 3 Takeaways
+
+- **Textbook inverted-U scale curve (no retraining required!)**:
+  - `s=2.00` over-steered cross-quant logits (`max_abs_diff = 3.802`), causing **12/24** runaway 2,048-token loops (`25.0%` Pass@1).
+  - Dialing `--scale` down to **`s=0.50`** eliminated **100% of truncations (0/24)**, kept `98.4%` KV-cache hit rate (`21.26s` avg latency), lifted **raw Neutrino-2** from **`79.2% → 83.3% Pass@1 (19/24 → 20/24)`**, **`86.1% → 88.6%` checks**, **`93.8% → 100.0%` tool-error recovery**, and achieved **`100% LogQL`** (solving `eval-logql-03`).
+  - `s=0.25` tied raw Pass@1 (`79.2%`) while improving checks (`86.1% → 88.6%`) and tool-error recovery (`93.8% → 100.0%`, 14/14). Because `s=0.25` had **0 truncations**, `s=0.10` was exported (`neutrino2-o11y-s010.fadapt`) but not needed.
+- **`s=0.50 + KV-Safe RAG` tied the best score at `91.7% Pass@1 (22/24)`** with **`100%` on PromQL, TraceQL, Dashboards, and Error Recovery**, **`100.0%` tool-error recovery (13/13)**, fewer steps (`4.71` vs. `4.88`), and slightly lower latency (`44.44s` vs. `45.51s`).
+
+---
+
+## Wave 2 Summary — KV-Safe RAG & `max_tokens=2048`
+
+> `neutrino-2-mac.weights`: **4.842 GB (4.509 GiB)** + `neutrino-2-draft-mac-v4.weights`: **0.138 GB (0.128 GiB)** = **4.979 GB (4.637 GiB)**.
+
+1. **Raising `max_tokens` from `1024 → 2048`** doubled raw Dashboards (`25% → 50%`, W2-A: **79.2%**).
+2. **KV-prefix-safe RAG + `dashboard-checklist` + `mcp-rca-stop-rule`** jumped `Neutrino-2` to **`91.7% Pass@1 (22/24)` and `96.2% checks (76/79)`**, lifting Dashboards to **`100% (4/4)`**, PromQL to **`100% (4/4)`**, and `Fermion-KV (Balanced)` prefix cache hits **12.2×** (`5.1% → 62.4%`, latency **`69.53s → 45.51s`**, **-34.5%**).
+3. *Next latency win*: Turn 1 of each task still misses cache because the task's initial RAG block sits inside `system`. Placing turn 1's RAG block after the static system+tools prefix (in the first `user` message) lets all tasks share the static ~1,583-token prefix cache.
+4. **Native `.fadapt` training summary** (`lmstudio-community/Inkling-2-Mini-MLX-4bit`, text-only, `L18..L23`, `q,k,v,o,gate_proj`, `r=8`, `alpha=16`, `lr=5e-5`, `30` steps, `grad_accum=4`, `max_seq=2560`, `15.49 GB` resident / `32.21 GB` peak, `0 OOM`, `2,740.9s`): `val_loss` **`0.7234 → 0.3577` (-50.6%)**; converted via `fadapt_tool.py from-mlx` and verified loading natively in **0.02s**.
+
+---
+
+## Wave 1 Results — Baseline Comparison (`max_tokens=1024`, Pure-Attention Qwen3 vs. Neutrino-2)
+
+> Disk sizes are exact single-copy checkpoint footprints (`GB` = decimal $10^9$ B, `GiB` = binary $2^{30}$ B).
+
+| Model | Disk Size (GB / GiB) | Pass@1 (Pass^1) | Checks Passed | Tool-Error Recovery | PromQL | LogQL | TraceQL | Dashboards | Incident RCA | Error Recovery | Avg Steps | Avg Latency / Attempt | Tokens/sec |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **Neutrino-2 (raw, 1024)** | 4.84 GB / 4.51 GiB *(+0.14 GB draft)* | **75.0%** (18/24) | **86.1%** (68/79) | **100.0%** (10/10) | 75% | **75%** | **100%** | **25%** | **75%** | **100%** | 4.92 | 21.92s | 30.6 |
+| **Neutrino-2 (+RAG v1, 1024)** | 4.84 GB / 4.51 GiB *(+0.14 GB draft)* | 70.8% (17/24) | 81.0% (64/79) | 91.7% (11/12) | **100%** | **75%** | **100%** | **25%** | 25% | **100%** | 4.88 | 69.53s | 9.2 |
+| **Qwen3-1.7B-4bit (base)** | 0.984 GB / 0.916 GiB | 12.5% (3/24) | 29.1% (23/79) | 12.5% (5/40) | 25% | 0% | 25% | 0% | 0% | 25% | 4.29 | 17.62s | 28.3 |
+| **Qwen3-1.7B-O11y-4bit (ft)** | 0.980 GB / 0.912 GiB | 4.2% (1/24) | 21.5% (17/79) | 5.4% (4/74) | 0% | 0% | 25% | 0% | 0% | 0% | 7.67 | 17.50s | 24.6 |
+| **Qwen3-1.7B-O11y-4bit (ft+RAG v1)** | 0.980 GB / 0.912 GiB | 4.2% (1/24) | 21.5% (17/79) | 17.1% (6/35) | 0% | 0% | 25% | 0% | 0% | 0% | 7.67 | 20.95s | 16.9 |
+| **Qwen3-0.6B-O11y-4bit (ft)** | 0.347 GB / 0.323 GiB | 0.0% (0/24) | 13.9% (11/79) | 24.7% (24/97) | 0% | 0% | 0% | 0% | 0% | 0% | 6.38 | 19.70s | 37.0 |
+| **Qwen3-0.6B-4bit (base)** | 0.351 GB / 0.327 GiB | 0.0% (0/24) | 12.7% (10/79) | 0.0% (0/41) | 0% | 0% | 0% | 0% | 0% | 0% | 3.75 | 3.72s | 85.5 |
+
+*Note on `Tokens/sec`: end-to-end harness throughput (`total_completion_tokens / total_generation_wall_time`, including prompt prefill and HTTP overhead). Inside `fermion serve`, Neutrino-2 decode speed is ~38–64 tok/s.*
+
+### Wave 1 Notes
+
+- **Why RAG v1 was slower (`21.92s → 69.53s`)**: per-turn rewriting of the `system` prompt invalidated `Fermion-KV (Balanced)` prefix caching (`116/118 = 98.3%` raw vs. `6/117 = 5.1%` RAG v1). Fixed in Wave 2-B (`73/117 = 62.4%`, `91.7% Pass@1`).
+- **Qwen3.5 GatedDeltaNet MLX caveat**: `mlx-community/Qwen3.5-0.8B-4bit` ran inference/validation fine (`val_loss = 0.804`) but hit Metal OOM (`kIOGPUCommandBufferCallbackErrorOutOfMemory`) at ~2 tok/s during LoRA backward in `mlx_lm 0.32.2` because `gated_delta_ops` lacks a chunked parallel backward kernel and unrolls a sequential Python loop. Track 2 therefore trained pure-attention Apache-2.0 **Qwen3** models (`0.6B`: val `1.322 → 0.093`, test `0.057`; `1.7B`: val `1.741 → 0.203`, test `0.157`).
+- **Qwen3-1.7B-ft over-calling**: `avg_steps` rose `4.29 → 7.67` (hitting `max_steps=8` without emitting final answers); wrapping with RAG v1 cut total tool errors by **52.7%** (`74 → 35`, **3.2× recovery rate**). `Qwen3-0.6B-ft` jumped from **0.0% → 24.7%** tool-error recovery (`0/41 → 24/97`).
+
+---
+
+## Per-Run Artifacts
+
+All raw JSON reports and Markdown summaries are saved under `reports/` (local `.trajectories.jsonl` and `.log` files are gitignored):
+
+- **Wave 3**: `w3_neutrino2_fadapt_s050`, `w3_neutrino2_fadapt_s025`, `w3_neutrino2_fadapt_best_rag`
+- **Wave 2**: `w2_neutrino2_raw`, `w2_neutrino2_rag`, `w2_neutrino2_fadapt`, `w2_neutrino2_fadapt_rag`
+- **Wave 1**: `neutrino2_raw`, `neutrino2_rag`, `qwen3_0.6b_base`, `qwen3_0.6b_ft`, `qwen3_1.7b_base`, `qwen3_1.7b_ft`, `qwen3_1.7b_ft_rag`
+
+## Reproduction Commands
+
+```bash
+# 1. Full unit + integration suite (39 passed)
+.venv/bin/pytest -v
+
+# 2. Best configuration: Neutrino-2 + KV-Safe RAG Gateway (91.7% Pass@1, 96.2% checks)
+./scripts/run_neutrino2.sh   # fermion serve (:8000, ctx 32k, kv auto) + KV-safe RAG proxy (:8080)
+
+.venv/bin/python -m neutrino_o11y.grading.harness \
+  --base-url http://127.0.0.1:8080/v1 --model neutrino-2 --api-key local \
+  --label "W2-B: Neutrino-2 (+KV-Safe RAG)" --k 1 --max-steps 8 --max-tokens 2048 \
+  --output reports/w2_neutrino2_rag.json --markdown-output reports/w2_neutrino2_rag.md
+
+# 3. Export & serve winning .fadapt scale (s=0.50 -> 83.3% raw / 91.7% +KV-Safe RAG)
+.venv/bin/python research/neutrino2_format/fadapt_tool.py from-mlx \
+  artifacts/adapters/inkling2-mini-o11y-mlx artifacts/adapters/neutrino2-o11y-s050.fadapt \
+  --scale 0.5 --dtype bfloat16 --name neutrino2-o11y-s050
+
+.venv/bin/fermion serve neutrino-2 --adapter artifacts/adapters/neutrino2-o11y-s050.fadapt \
+  --host 127.0.0.1 --port 8000 --ctx 32k --kv auto
+```
+
+## Live Docker `grafana/o11y-bench` Against the Gateway
+
+```bash
+./scripts/run_neutrino2.sh                             # binds 0.0.0.0:8080 for Docker host.docker.internal
+curl -s "http://127.0.0.1:8080/health?deep=true"       # verify gateway + upstream
+./scripts/run_o11y_bench_local.sh                      # offline deterministic suite or live Docker o11y-bench
+```

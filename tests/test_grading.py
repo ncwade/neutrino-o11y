@@ -527,3 +527,160 @@ def test_dumb_client_scores_0_percent():
     assert report.pass_pow_k == pytest.approx(0.0)
     for cat in ALL_CATEGORIES:
         assert report.per_category[cat].pass_at_1 == pytest.approx(0.0)
+
+
+# --- o11y_bench_local_judge unit tests ---
+
+def test_o11y_bench_local_judge_numeric_and_count_rules():
+    from neutrino_o11y.grading.o11y_bench_local_judge import evaluate_criterion
+
+    share_fact = {"kind": "query", "backend": "prometheus", "query": "ratio"}
+    truth = [
+        {
+            "key": json.dumps(share_fact, sort_keys=True),
+            "summary": 'Matching metrics exist in the snapshot window: Query returned 3 results: {job="payment-service"} 0.08658; {job="order-service"} 0.040119; {job="user-service"} 0.018349',
+            "error": None,
+            "fails": False,
+            "debug": {},
+        }
+    ]
+    crit = {"criterion": "The final response states the winning backend's 5xx share accurately.", "weight": 45, "fact": share_fact}
+
+    # Exact ratio or rounded percentage within 1% passes
+    assert evaluate_criterion(crit, answer="payment-service had 8.66% 5xx share.", messages=[], truth_entries=truth, example=None)["score"] == 1.0
+    assert evaluate_criterion(crit, answer="Share was 0.0866.", messages=[], truth_entries=truth, example=None)["score"] == 1.0
+    # Wrong value & 10x slip fail
+    assert evaluate_criterion(crit, answer="payment-service had 12.0% 5xx share.", messages=[], truth_entries=truth, example=None)["score"] == 0.0
+    assert evaluate_criterion(crit, answer="payment-service had 0.8658% 5xx share.", messages=[], truth_entries=truth, example=None)["score"] == 0.0
+    # Empty answer fails as no_answer
+    res_empty = evaluate_criterion(crit, answer="", messages=[], truth_entries=truth, example=None)
+    assert res_empty["score"] == 0.0
+    assert res_empty["outcome"] == "no_answer"
+
+    # Count criterion accepts exact digit or written word, rejects off-by-one
+    cnt_fact = {"kind": "query", "backend": "loki", "query": "cnt"}
+    cnt_truth = [{"key": json.dumps(cnt_fact, sort_keys=True), "summary": "Query returned 1 result: 3", "error": None, "fails": False, "debug": {}}]
+    cnt_crit = {"criterion": "The final response states the count of v2.5.0 deployment log lines accurately.", "weight": 30, "fact": cnt_fact}
+    assert evaluate_criterion(cnt_crit, answer="Three services deployed v2.5.0.", messages=[], truth_entries=cnt_truth, example=None)["score"] == 1.0
+    assert evaluate_criterion(cnt_crit, answer="There were 3 deployment lines.", messages=[], truth_entries=cnt_truth, example=None)["score"] == 1.0
+    assert evaluate_criterion(cnt_crit, answer="There were 4 deployment lines.", messages=[], truth_entries=cnt_truth, example=None)["score"] == 0.0
+
+
+def test_o11y_bench_local_judge_empty_truth_and_dashboard_diff():
+    from neutrino_o11y.grading.o11y_bench_local_judge import evaluate_criterion
+
+    empty_fact = {"kind": "query", "backend": "loki", "query": "empty", "allow_empty": True}
+    empty_truth = [{"key": json.dumps(empty_fact, sort_keys=True), "summary": "The query returned no results: nothing matches.", "error": None, "fails": False, "debug": {}}]
+    empty_crit = {"criterion": "The final response states that order-service logged no warnings.", "weight": 25, "fact": empty_fact}
+    assert evaluate_criterion(empty_crit, answer="No auth-cache-refresh warnings were logged for order-service.", messages=[], truth_entries=empty_truth, example=None)["score"] == 1.0
+    assert evaluate_criterion(empty_crit, answer="order-service logged 14 warnings.", messages=[], truth_entries=empty_truth, example=None)["score"] == 0.0
+
+    diff_fact = {"kind": "resource", "resource": "dashboard_diff", "uid": "svc-overview"}
+    diff_unchanged = [{
+        "key": json.dumps(diff_fact, sort_keys=True),
+        "summary": "elements: changed=[] added=[] removed=[]\nlayout: same\nvariables: changed=[] added=[] removed=[]\ndashboard settings unchanged",
+        "error": None, "fails": False, "debug": {},
+    }]
+    diff_edited = [{
+        "key": json.dumps(diff_fact, sort_keys=True),
+        "summary": 'elements: changed=[panel-2 "Old"] added=[] removed=[]\nlayout: same\nvariables: changed=[] added=[] removed=[]\ndashboard settings changed:\n  annotations: 1 entr(ies) differ',
+        "error": None, "fails": False, "debug": {},
+    }]
+    edit_crit = {"criterion": "The dashboard was edited, and the existing Latency panel was not modified or removed. An unchanged dashboard fails.", "weight": 15, "fact": diff_fact}
+    assert evaluate_criterion(edit_crit, answer="Done.", messages=[], truth_entries=diff_unchanged, example=None)["score"] == 0.0
+    assert evaluate_criterion(edit_crit, answer="Done.", messages=[], truth_entries=diff_edited, example=None)["score"] == 1.0
+
+    diff_bad = [{
+        "key": json.dumps(diff_fact, sort_keys=True),
+        "summary": 'elements: changed=[panel-1 "Latency"] added=[] removed=[]\nlayout: same\nvariables: changed=[] added=[] removed=[]\ndashboard settings unchanged',
+        "error": None, "fails": False, "debug": {},
+    }]
+    assert evaluate_criterion(edit_crit, answer="Done.", messages=[], truth_entries=diff_bad, example=None)["score"] == 0.0
+
+
+def test_o11y_bench_local_judge_cited_trace_and_final_answer_extraction():
+    from neutrino_o11y.grading.o11y_bench_local_judge import (
+        _Msg,
+        evaluate_criterion,
+        extract_final_response,
+        render_comparison_markdown,
+    )
+
+    # Planning turn with tool_calls produces NO final answer
+    msgs_planning = [_Msg(role="user", content="Q"), _Msg(role="assistant", content="Let me check", tool_calls=[{"name": "query"}])]
+    assert extract_final_response(msgs_planning) == ""
+
+    # Short closing note (<200 chars) prepends nearest earlier >=200 char message
+    long_msg = "A" * 220
+    msgs_closing = [
+        _Msg(role="user", content="Q"),
+        _Msg(role="assistant", content=long_msg),
+        _Msg(role="assistant", content="Done!"),
+    ]
+    assert extract_final_response(msgs_closing) == f"{long_msg}\n\nDone!"
+
+    # cited_trace precondition failure returns wrong/0.0
+    ct_fact = {"kind": "cited_trace"}
+    ct_fail = [{"key": json.dumps({"kind": "cited_trace"}, sort_keys=True), "summary": "No matching trace cited.", "error": None, "fails": True, "debug": {}}]
+    ct_crit = {"criterion": "Each span the final response says fails has error status.", "weight": 25, "fact": ct_fact}
+    assert evaluate_criterion(ct_crit, answer="Trace abc failed.", messages=[], truth_entries=ct_fail, example=None)["score"] == 0.0
+
+    # Comparison markdown rendering works cleanly
+    md = render_comparison_markdown([{
+        "label": "demo", "k": 3, "total_tasks": 64, "total_trials": 192,
+        "passed_trials": 150, "pass_at_1": 0.7812, "pass_pow_k": 0.7031,
+        "pass_pow_k_tasks": 45, "mean_reward": 0.91,
+        "deterministic_checks_only_pass_rate": 0.95,
+        "per_category": {"prometheus_query": {"pass_pow_k": 0.8, "mean_reward": 0.92}},
+    }])
+    assert "demo" in md
+    assert "70.3%" in md
+    assert "prometheus_query" in md
+
+
+def test_o11y_bench_local_judge_end_to_end_synthetic_job(tmp_path: Path):
+    import yaml
+    from neutrino_o11y.grading.o11y_bench_local_judge import evaluate_job
+
+    spec_dir = tmp_path / "tasks-spec" / "prometheus_query"
+    spec_dir.mkdir(parents=True)
+    fact = {"kind": "query", "backend": "prometheus", "query": "up"}
+    (spec_dir / "t1.yaml").write_text(yaml.safe_dump({
+        "id": "t1",
+        "category": "prometheus_query",
+        "statement": "What is up?",
+        "checks": [{"name": "det_chk", "weight": 20, "type": "state", "params": {"mode": "datasource_inventory"}}],
+        "rubric": [{"criterion": "The final response states the value accurately.", "weight": 80, "fact": fact}],
+    }))
+
+    job_dir = tmp_path / "job"
+    for idx, (ans, chk_score) in enumerate([("Value is 42.", 1.0), ("Value is 99.", 1.0), ("Value is 42.", 0.0)], 1):
+        td = job_dir / f"t1__a{idx}"
+        (td / "verifier").mkdir(parents=True)
+        (td / "agent").mkdir(parents=True)
+        (td / "config.json").write_text(json.dumps({"task": {"path": "tasks/t1"}}))
+        (td / "verifier" / "grading_details.json").write_text(json.dumps({
+            "score": chk_score, "status": "passed" if chk_score == 1.0 else "failed",
+            "det_chk": chk_score, "outcome:det_chk": "pass" if chk_score == 1.0 else "wrong",
+            "explanation:det_chk": "ok",
+        }))
+        (td / "verifier" / "truth.json").write_text(json.dumps([{
+            "key": json.dumps(fact, sort_keys=True),
+            "summary": "Query returned 1 result: 42",
+            "error": None, "fails": False, "debug": {},
+        }]))
+        (td / "agent" / "trajectory.json").write_text(json.dumps({
+            "steps": [
+                {"source": "user", "message": "What is up?"},
+                {"source": "agent", "message": ans},
+            ]
+        }))
+
+    rep = evaluate_job(job_dir, tmp_path / "tasks-spec", label="synth-k3", calibrate=True)
+    assert rep["total_tasks"] == 1
+    assert rep["total_trials"] == 3
+    assert rep["passed_trials"] == 1
+    assert rep["pass_at_1"] == pytest.approx(1 / 3, abs=1e-3)
+    assert rep["pass_pow_k"] == 0.0
+    assert rep["deterministic_checks_only_pass_rate"] == pytest.approx(2 / 3, abs=1e-3)
+    assert "calibration" in rep

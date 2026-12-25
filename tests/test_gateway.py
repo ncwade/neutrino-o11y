@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 
@@ -17,12 +18,13 @@ from neutrino_o11y.gateway.normalizer import (
     repair_json_string,
     strip_thinking,
 )
-from neutrino_o11y.gateway.proxy import ProxyConfig, create_app
+from neutrino_o11y.gateway.proxy import ProxyConfig, compact_prometheus_tool_content, create_app
 from neutrino_o11y.gateway.rag import (
     RAG_MARKER,
     RECOVERY_HINT_MARKER,
     HybridRAGRetriever,
     detect_error_context,
+    detect_tool_message_error,
     detect_trailing_tool_error,
     format_rag_context,
     inject_rag_context,
@@ -119,20 +121,35 @@ def test_rag_error_recovery_boost_and_budget() -> None:
 
 
 def test_rag_prefix_stability_and_trailing_recovery_hint() -> None:
-    """System prompt must stay byte-for-byte identical across turns for KV-cache reuse."""
+    """System prompt must stay untouched & byte-identical across ALL tasks and turns."""
     rag = HybridRAGRetriever()
 
+    base_sys = "You are an SRE."
     turn1 = [
-        {"role": "system", "content": "You are an SRE."},
+        {"role": "system", "content": base_sys},
         {"role": "user", "content": "Find p99 latency and error rate for the web service"},
     ]
     out1, res1, err1 = inject_rag_context(turn1, rag, max_chars=1800)
     assert err1.is_error is False
-    sys_turn1 = out1[0]["content"]
-    assert RAG_MARKER in sys_turn1
-    assert RECOVERY_HINT_MARKER not in sys_turn1
+    assert out1[0]["content"] == base_sys
+    assert RAG_MARKER not in out1[0]["content"]
+    user_turn1 = out1[1]["content"]
+    assert user_turn1.startswith("Find p99 latency and error rate for the web service")
+    assert RAG_MARKER in user_turn1
+    assert RECOVERY_HINT_MARKER not in user_turn1
 
-    # Turn 2: healthy tool response — system must be byte-identical, no recovery hint.
+    # Different task: system MUST stay 100% untouched & byte-identical for cross-task KV reuse.
+    other_task = [
+        {"role": "system", "content": base_sys},
+        {"role": "user", "content": "Build a Grafana dashboard JSON with thresholds and gridPos"},
+    ]
+    out_other, _, _ = inject_rag_context(other_task, rag, max_chars=1800)
+    assert out_other[0]["content"] == base_sys
+    assert out_other[0]["content"] == out1[0]["content"]
+    assert RAG_MARKER in out_other[1]["content"]
+    assert out_other[1]["content"] != user_turn1
+
+    # Turn 2: healthy tool response — system untouched, first user message byte-identical, no recovery hint.
     turn2 = turn1 + [
         {
             "role": "assistant",
@@ -154,10 +171,11 @@ def test_rag_prefix_stability_and_trailing_recovery_hint() -> None:
     ]
     out2, _, err2 = inject_rag_context(turn2, rag, max_chars=1800)
     assert err2.is_error is False
-    assert out2[0]["content"] == sys_turn1
+    assert out2[0]["content"] == base_sys
+    assert out2[1]["content"] == user_turn1
     assert all(RECOVERY_HINT_MARKER not in str(m.get("content", "")) for m in out2)
 
-    # Turn 3: trailing tool error — system MUST remain byte-identical, hint ONLY on trailing tool msg.
+    # Turn 3: trailing tool error — system untouched, first user identical, hint ONLY on trailing tool msg.
     turn3 = turn2 + [
         {
             "role": "assistant",
@@ -179,7 +197,8 @@ def test_rag_prefix_stability_and_trailing_recovery_hint() -> None:
     ]
     out3, _, err3 = inject_rag_context(turn3, rag, max_chars=1800, recovery_max_chars=500)
     assert err3.is_error is True
-    assert out3[0]["content"] == sys_turn1
+    assert out3[0]["content"] == base_sys
+    assert out3[1]["content"] == user_turn1
     # Turns 1..4 must not contain any recovery hint.
     for prior in out3[:-1]:
         assert RECOVERY_HINT_MARKER not in str(prior.get("content", ""))
@@ -190,10 +209,13 @@ def test_rag_prefix_stability_and_trailing_recovery_hint() -> None:
     assert len(trailing_content.split(RECOVERY_HINT_MARKER, 1)[1]) <= 500
     # Idempotency check if re-injected.
     out3_again, _, _ = inject_rag_context(out3, rag, max_chars=1800, recovery_max_chars=500)
-    assert out3_again[0]["content"] == sys_turn1
+    assert out3_again[0]["content"] == base_sys
+    assert out3_again[1]["content"] == user_turn1
+    assert out3_again[1]["content"].count(RAG_MARKER) == 1
     assert out3_again[-1]["content"].count(RECOVERY_HINT_MARKER) == 1
 
-    # Turn 4: subsequent healthy tool result after an error — no stale recovery hint!
+    # Turn 4: subsequent healthy tool result after an error — turn 3's hint MUST stay
+    # byte-for-byte identical so messages[0..k] never busts the KV prefix cache!
     turn4 = turn3 + [
         {
             "role": "assistant",
@@ -216,9 +238,190 @@ def test_rag_prefix_stability_and_trailing_recovery_hint() -> None:
     t_idx, err4 = detect_trailing_tool_error(turn4)
     assert t_idx == len(turn4) - 1
     assert err4.is_error is False
-    out4, _, _ = inject_rag_context(turn4, rag, max_chars=1800)
-    assert out4[0]["content"] == sys_turn1
-    assert all(RECOVERY_HINT_MARKER not in str(m.get("content", "")) for m in out4)
+    out4, _, _ = inject_rag_context(turn4, rag, max_chars=1800, recovery_max_chars=500)
+    assert out4[0]["content"] == base_sys
+    assert out4[1]["content"] == user_turn1
+    # Exact prefix immutability: messages[0..len(out3)-1] must be byte-for-byte identical.
+    assert out4[: len(out3)] == out3
+    assert RECOVERY_HINT_MARKER in out4[5]["content"]
+    assert RECOVERY_HINT_MARKER not in out4[-1]["content"]
+
+
+def test_rag_no_false_positive_error_triggers() -> None:
+    """Bare tool names, empty arrays, and normal log lines must not trigger recovery hints."""
+    banned_patterns = {
+        "promql",
+        "logql",
+        "loki",
+        "pipeline",
+        "traceql",
+        "tempo",
+        "no logs",
+        "no traces",
+        '"traces": []',
+        '"traces":[]',
+        "stream selector",
+    }
+    for chunk in DEFAULT_CHUNKS:
+        if chunk.is_recovery:
+            assert banned_patterns.isdisjoint(set(chunk.error_patterns)), (
+                f"Banned non-error pattern found in {chunk.id}: {set(chunk.error_patterns) & banned_patterns}"
+            )
+
+    false_positive_msgs = [
+        {"role": "tool", "name": "list_datasources", "content": '[{"uid":"ds1","type":"loki"},{"uid":"ds2","type":"tempo"}]'},
+        {"role": "tool", "name": "get_dashboard_by_uid", "content": '{"dashboard":{"title":"PromQL & Loki pipeline overview"}}'},
+        {"role": "tool", "name": "list_prometheus_metric_names", "content": "[]"},
+        {"role": "tool", "name": "get_trace", "content": "{}"},
+        {"role": "tool", "name": "query_loki_logs", "content": '{"data":{"result":[{"line":"level=error msg=timeout"}]}}'},
+        {"role": "tool", "name": "search_traces", "content": '{"traces": []}'},
+        {"role": "tool", "name": "list_loki_label_names", "content": "null"},
+    ]
+    for msg in false_positive_msgs:
+        assert detect_tool_message_error(msg).is_error is False, f"False positive on {msg}"
+
+    real_errors = [
+        {"role": "tool", "name": "query_loki_logs", "content": "parse error at line 1, col 5"},
+        {"role": "tool", "name": "query_prometheus", "content": '{"status":"error","errorType":"bad_data","error":"unknown function"}'},
+        {"role": "tool", "name": "search_traces", "content": "unknown intrinsic foo"},
+        {"role": "tool", "name": "update_dashboard", "content": "validation error: missing field title"},
+    ]
+    for msg in real_errors:
+        assert detect_tool_message_error(msg).is_error is True, f"Missed real error on {msg}"
+
+
+def test_compact_prometheus_tool_content_shapes_peak_nan_and_idempotency() -> None:
+    # 360-point range series with a single spike at index 173.
+    base_ts = 1798206480.0
+    vals = [[base_ts + i * 60, "0"] for i in range(360)]
+    vals[10] = [base_ts + 10 * 60, "1.5"]
+    vals[173] = [base_ts + 173 * 60, "42.5"]
+    vals[250] = [base_ts + 250 * 60, "3.0"]
+    vals[359] = [base_ts + 359 * 60, "0.5"]
+
+    raw_data_list = json.dumps({"data": [{"metric": {"service": "web"}, "values": vals}]}, separators=(",", ":"))
+    comp = compact_prometheus_tool_content(raw_data_list, max_points=20, max_sample=12)
+    assert len(comp) < len(raw_data_list) * 0.2  # >80% reduction
+    parsed = json.loads(comp)
+    ser = parsed["data"][0]
+    assert ser["metric"] == {"service": "web"}
+    assert ser["n"] == 360
+    assert ser["start"] == vals[0][0]
+    assert ser["end"] == vals[-1][0]
+    assert ser["last"] == 0.5
+    assert ser["min"] == 0.0
+    assert ser["max"] == 42.5
+    assert ser["max_ts"] == vals[173][0]
+    assert ser["nonzero_n"] == 4
+    assert len(ser["sample"]) <= 12
+    # Must preserve first, peak, and last.
+    sample_ts = [p[0] for p in ser["sample"]]
+    assert vals[0][0] in sample_ts
+    assert vals[173][0] in sample_ts
+    assert vals[359][0] in sample_ts
+    # Idempotency check.
+    assert compact_prometheus_tool_content(comp, max_points=20, max_sample=12) == comp
+
+    # {"data": {"result": [...]}} shape.
+    raw_prom_http = json.dumps(
+        {"status": "success", "data": {"resultType": "matrix", "result": [{"metric": {"job": "api"}, "values": vals}]}},
+        separators=(",", ":"),
+    )
+    comp_http = compact_prometheus_tool_content(raw_prom_http, max_points=20, max_sample=12)
+    parsed_http = json.loads(comp_http)
+    assert parsed_http["status"] == "success"
+    assert parsed_http["data"]["resultType"] == "matrix"
+    assert parsed_http["data"]["result"][0]["max"] == 42.5
+
+    # Bare list shape + NaN/Inf safety.
+    nan_vals = [[base_ts + i, "NaN"] for i in range(25)]
+    nan_vals[5] = [base_ts + 5, "Inf"]
+    nan_vals[12] = [base_ts + 12, "7.0"]
+    nan_vals[24] = [base_ts + 24, "-Inf"]
+    raw_bare = json.dumps([{"metric": {"k": "v"}, "values": nan_vals}], separators=(",", ":"))
+    comp_bare = compact_prometheus_tool_content(raw_bare, max_points=20, max_sample=8)
+    s_nan = json.loads(comp_bare)[0]
+    assert s_nan["min"] == 7.0
+    assert s_nan["max"] == 7.0
+    assert s_nan["avg"] == 7.0
+    assert s_nan["last"] is None
+    assert s_nan["nonzero_n"] == 1
+
+    # All-NaN series does not crash.
+    all_nan = json.dumps([{"metric": {}, "values": [[i, "NaN"] for i in range(25)]}], separators=(",", ":"))
+    s_all_nan = json.loads(compact_prometheus_tool_content(all_nan, max_points=20))[0]
+    assert s_all_nan["min"] is None and s_all_nan["max"] is None and s_all_nan["avg"] is None
+
+    # Short series <= max_points untouched byte-for-byte.
+    short = json.dumps({"data": [{"metric": {"a": "b"}, "values": vals[:20]}]}, separators=(",", ":"))
+    assert compact_prometheus_tool_content(short, max_points=20) == short
+
+
+@pytest.mark.asyncio
+async def test_proxy_semaphore_serialization_and_rag_disabled() -> None:
+    in_flight = 0
+    max_in_flight = 0
+    captured: list[dict] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal in_flight, max_in_flight
+        in_flight += 1
+        max_in_flight = max(max_in_flight, in_flight)
+        try:
+            body = json.loads(request.content.decode("utf-8"))
+            captured.append(body)
+            await asyncio.sleep(0.05)
+            return httpx.Response(
+                200,
+                json={
+                    "id": f"c-{len(captured)}",
+                    "model": "neutrino-2",
+                    "choices": [
+                        {
+                            "index": 0,
+                            "finish_reason": "stop",
+                            "message": {"role": "assistant", "content": "ok"},
+                        }
+                    ],
+                },
+            )
+        finally:
+            in_flight -= 1
+
+    cfg = ProxyConfig(
+        upstream_base_url="http://mock-upstream/v1",
+        rag_enabled=False,
+    )
+    assert cfg.timeout_seconds == 600.0
+    assert cfg.max_concurrent_upstream == 1
+
+    app = create_app(cfg, transport=httpx.MockTransport(handler))
+    big_vals = [[1700000000.0 + i * 60, str(i)] for i in range(40)]
+    payload = {
+        "model": "neutrino-2",
+        "messages": [
+            {"role": "system", "content": "sys"},
+            {"role": "user", "content": "Check PromQL rate"},
+            {"role": "tool", "name": "query_prometheus", "content": json.dumps({"data": [{"metric": {"m": "x"}, "values": big_vals}]})},
+        ],
+    }
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        r1, r2 = await asyncio.gather(
+            client.post("/v1/chat/completions", json=payload),
+            client.post("/v1/chat/completions", json=payload),
+        )
+    assert r1.status_code == 200 and r2.status_code == 200
+    assert max_in_flight == 1
+    assert r1.headers["x-neutrino-rag-chunks"] == ""
+    assert len(captured) == 2
+    for req in captured:
+        # RAG off -> no RAG marker injected anywhere.
+        assert all(RAG_MARKER not in str(m.get("content", "")) for m in req["messages"])
+        # Prometheus compactor STILL active even with RAG off!
+        tool_obj = json.loads(req["messages"][2]["content"])
+        assert tool_obj["data"][0]["n"] == 40
+        assert tool_obj["data"][0]["max"] == 39.0
 
 
 def test_rag_inject_is_idempotent() -> None:
@@ -229,14 +432,19 @@ def test_rag_inject_is_idempotent() -> None:
     ]
     once, _, _ = inject_rag_context(msgs, rag, max_chars=1200)
     twice, _, _ = inject_rag_context(once, rag, max_chars=1200)
-    assert once[0]["content"].count(RAG_MARKER) == 1
-    assert twice[0]["content"].count(RAG_MARKER) == 1
-    assert twice[0]["content"].startswith("You are an SRE.")
+    assert once[0]["content"] == "You are an SRE."
+    assert twice[0]["content"] == "You are an SRE."
+    assert RAG_MARKER not in once[0]["content"]
+    assert once[1]["content"].count(RAG_MARKER) == 1
+    assert twice[1]["content"].count(RAG_MARKER) == 1
+    assert twice[1]["content"] == once[1]["content"]
+    assert twice[1]["content"].startswith("Query Prometheus rate for http requests")
 
-    # Without a system message, one should be prepended.
+    # Without a system message, no synthetic system message is prepended; RAG goes in first user message.
     no_sys = [{"role": "user", "content": "Write a LogQL query with json parser"}]
     injected, _, _ = inject_rag_context(no_sys, rag, max_chars=800)
-    assert injected[0]["role"] == "system"
+    assert len(injected) == 1
+    assert injected[0]["role"] == "user"
     assert RAG_MARKER in injected[0]["content"]
 
 
@@ -402,7 +610,8 @@ async def test_proxy_rag_normalization_and_logging(tmp_path: Path) -> None:
         assert data["choices"][0]["message"]["content"] == "Use histogram_quantile with sum by (le)."
 
     assert len(captured_requests) == 1
-    assert captured_requests[0]["messages"][0]["role"] == "system"
+    assert len(captured_requests[0]["messages"]) == 1
+    assert captured_requests[0]["messages"][0]["role"] == "user"
     assert RAG_MARKER in captured_requests[0]["messages"][0]["content"]
 
     logged = read_trajectories(log_path)

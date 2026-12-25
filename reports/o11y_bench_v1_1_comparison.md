@@ -1,0 +1,56 @@
+# Live Docker `grafana/o11y-bench` v1.1 — Apples-to-Apples Comparison (Stratified 18-Task Subset)
+
+All live runs executed on **Apple M3 Pro, 36 GB unified RAM, macOS 27.2.1** against real ARM64 Docker stacks (`grafana/grafana:13.2.4` + Prometheus + Loki + Tempo + `mcp-grafana` exposing 60 tools) via `o11y-bench` Harbor jobs (`--ctx 64k --kv auto`, `FERMION_CONV_CACHE_MAX_TOKENS=65536`, `--n-concurrent 2`, `NEUTRINO_MAX_CONCURRENT_UPSTREAM=1`, `NEUTRINO_TIMEOUT=600`).
+
+- **Subset**: Deterministic **18-task stratified subset** (3 tasks × 6 categories, alphabetically selected in `reports/o11y_bench_v1_1_stratified18_tasks.json`, zero cherry-picking).
+- **Local zero-API-key judge calibration (`o11y_bench_local_judge.py`)**:
+  - Full 192 official `O11y-1 Flash` trials: **`93.2%` trial-level agreement (179/192)**, **`97.4%` rubric item agreement (517/531)**, **`Δ = +0.0009` mean reward** vs. official `claude-haiku-5-5@high`.
+  - Exact 18-task slice (54 trials): **Local `94.4%` Pass@1 (51/54) / `0.9773` reward** vs. **Official Claude Haiku 5.5 `94.4%` Pass@1 (51/54) / `0.9721` reward** (**`0.0 pp` Pass@1 delta, `+0.0052` reward delta**).
+  - Full 64-task official `O11y-1 Flash` headline (`grafanalabs/o11y-bench-leaderboard`): **`81.2%` Pass^3 (52/64), `91.7%` Pass@1, `0.9721` mean reward**.
+- Full Harbor `trajectory.json` + `truth.json` + `grading_details.json` are preserved locally under gitignored `data/o11y-bench/jobs/` for optional `--offline` Claude Haiku regrading anytime.
+
+## 18-Task Apples-to-Apples Results Table
+
+| System | Model Footprint | Trials | Pass@1 | Mean Reward | Det Checks Only | Avg Wall / Trial | Speedup vs. Baseline |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **O11y-1 Flash** *(cloud ref, k=3)* | Proprietary cloud | 54 | **94.4%** (51/54) *(off: 94.4%)* | **0.9773** *(off: 0.9721)* | **98.2%** | Cloud | — |
+| **Neutrino-2 + v2-fadapt s=0.25** *(RAG=off)* | **4.84 GB + 2.19 MB** | 18 | **55.6%** (10/18) | **0.7403** | **77.8%** | 178.0s *(53m 24s)* | **2.03×** |
+| **Neutrino-2 + KV-Safe RAG** | **4.84 GB** | 18 | **55.6%** (10/18) | 0.7296 | **77.8%** | **143.7s** *(43m 07s)* | **2.51×** |
+
+## 6-Category Breakdown (`Pass@1 / Mean Reward` on Exact Same 18 Tasks)
+
+| Category | O11y-1 Flash *(k=3, 54t)* | Neutrino-2 + KV-Safe RAG *(k=1, 18t)* | Neutrino-2 + v2-fadapt s=0.25 *(k=1, 18t)* |
+| --- | ---: | ---: | ---: |
+| `grafana_api` | **100.0%** (1.000) | **100.0%** (1.000) | **100.0%** (1.000) |
+| `tempo_query` | **66.7%** (0.974) | **66.7%** (0.872) | **66.7%** (0.872) |
+| `prometheus_query` | **66.7%** (0.957) | **66.7%** (0.749) | 33.3% (0.566) |
+| `loki_query` | **100.0%** (1.000) | **66.7%** (0.842) | **66.7%** (0.741) |
+| `investigation` | **100.0%** (1.000) | 33.3% (0.648) | **66.7%** (0.765) |
+| `dashboarding` | **66.7%** (0.932) | 0.0% (0.267) | 0.0% (**0.499**) |
+
+## Infrastructure & Performance Fixes Verified (Fixes #1–#3 from `reports/perf_analysis.md`)
+
+| Metric | Pre-Fix Baseline (`neutrino2-kv-rag-k3`, 13t) | Fast Run 1 (`+KV-Safe RAG`, 18t) | Fast Run 2 (`+v2-fadapt s=0.25`, 18t) |
+| --- | ---: | ---: | ---: |
+| Avg Trial Wall Time | `361.22s` (6.02m) | **`143.7s` (2.40m, `2.51×` faster)** | **`178.0s` (2.97m, `2.03×` faster)** |
+| Requests OK | 197/199 | **`227/227` (100.0%)** | **`285/286` (99.7%)** |
+| KV Cache Hits | 197/197 *(after 56 resets)* | **`227/227` (100.0%)** | **`283/286` (99.0%)** |
+| **Intra-task KV Resets** | **`56`** *(ephemeral hint bug)* | **`0`** *(18 cold starts / 18 tasks)* | **`0`** *(17 cold starts / 18 tasks)* |
+| Proxy 5xx / Errors | 2 disconnects | **`0`** | **`0`** |
+| Harbor Exceptions | 3 (`600s` timeout) | **`0`** | **`0`** |
+
+## Key Takeaways
+
+1. **4.84 GB local laptop model matches cloud `O11y-1 Flash` Pass rate on 3 of 6 categories**: `grafana_api` (**100%**), `tempo_query` (**66.7%**), and `prometheus_query` (**66.7%** with KV-Safe RAG). Overall Mean Reward reached **`0.7403`** (`77.8%` deterministic checks).
+2. **Complementary strengths motivate Wave 6 (`v3` multi-pillar 24-layer `r=32` `.fadapt`)**: Blind real-world `v2-fadapt s=0.25` (**2.19 MB**) doubled `investigation` (**`66.7% / 0.765`** vs. `33.3% / 0.648`) and nearly doubled `dashboarding` reward (**`0.499`** vs. `0.267`), while `KV-Safe RAG` led `prometheus_query` (**`66.7% / 0.749`** vs. `33.3% / 0.566`) and `loki_query` reward (**`0.842`** vs. `0.741`).
+3. **Zero intra-task KV thrashing achieved**: Moving initial RAG out of `system` into the first `user` message, applying recovery hints idempotently across all real error tool messages (eliminating 50% false positives), compacting `query_prometheus` range arrays (**`-63.2%`** total tool chars), and adding an `asyncio.Semaphore(1)` queue delivered **`2.51×` real wall-clock speedup** with **`0` proxy 5xxs and `0` Harbor exceptions**.
+4. **Remaining gap (`dashboarding`)**: Complex 3-panel live Grafana JSON editing reached `49K–50K` tokens in context; Wave 6's expanded multi-pillar corpus (`6,856` examples incl. `1,063` real community dashboards + `950` LogQL + `850` TraceQL) across all 8 `FADAPT01` hooks × 24 layers × `r=32` directly targets this gap.
+
+## Exact 18 Tasks (3 × 6 Categories)
+
+- `dashboarding`: `dashboard-add-cache-lag-panels`, `dashboard-add-deployment-annotation`, `dashboard-add-retry-backlog-panels`
+- `grafana_api`: `audit-service-overview-datasources`, `audit-service-overview-variable`, `get-datasource-details`
+- `investigation`: `cache-incident-blast-radius`, `cache-refresh-lag-handoff`, `cache-rollout-trigger-check`
+- `loki_query`: `find-slow-requests`, `logql-cache-refresh-peak-lag`, `logql-deployment-rollout-events`
+- `prometheus_query`: `check-service-health`, `promql-burn-rate-assessment`, `promql-cache-lag-vs-user-latency`
+- `tempo_query`: `find-slow-traces`, `list-services-traces`, `trace-error-analysis`

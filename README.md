@@ -6,7 +6,19 @@ Standalone container inspector & `.fadapt` converter tooling is also published s
 
 ## Headline Benchmark Results (Apple M3 Pro, 36 GB RAM, macOS 27.2.1)
 
-24 text-only eval tasks across 6 categories (`promql`, `logql`, `traceql`, `dashboards`, `incident_rca`, `error_recovery`), **79 deterministic checks**, `k=1`, `max_steps=8`, `temperature=0.0`. Full Wave 1–4 analysis in [reports/comparison.md](reports/comparison.md).
+### Wave 5 — Live Docker `grafana/o11y-bench` v1.1 (Stratified 18-Task Subset, 3 × 6 Categories)
+
+Scored against real ARM64 Grafana/Prometheus/Loki/Tempo/`mcp-grafana` Docker stacks using the calibrated zero-API-key `o11y_bench_local_judge.py` (**`93.2%` trial agreement / `97.4%` rubric agreement / `+0.0009` reward delta** on all 192 official `O11y-1 Flash` trials). Full analysis in [reports/o11y_bench_v1_1_comparison.md](reports/o11y_bench_v1_1_comparison.md) & [reports/perf_analysis.md](reports/perf_analysis.md).
+
+| System | Footprint | Pass@1 | Mean Reward | Det Checks | `grafana_api` | `investigation` | `loki_query` | `prometheus_query` | `tempo_query` | `dashboarding` | Avg Wall / Trial |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **O11y-1 Flash** *(cloud ref, k=3, 54t)* | Proprietary cloud | **94.4%** (51/54) | **0.9773** *(off: 0.9721)* | **98.2%** | **100%** | **100%** | **100%** | **66.7%** | **66.7%** | **66.7%** | Cloud |
+| **Neutrino-2 + v2-fadapt s=0.25** *(RAG=off)* | **4.84 GB + 2.19 MB** | **55.6%** (10/18) | **0.7403** | **77.8%** | **100%** | **66.7%** | **66.7%** | 33.3% | **66.7%** | 0.0% *(0.499)* | 178.0s *(2.03×)* |
+| **Neutrino-2 + KV-Safe RAG** | **4.84 GB** | **55.6%** (10/18) | 0.7296 | **77.8%** | **100%** | 33.3% | **66.7%** | **66.7%** | **66.7%** | 0.0% *(0.267)* | **143.7s** *(2.51×)* |
+
+### Waves 1–4 — Local Deterministic Suite (24 Tasks, 79 Checks)
+
+24 text-only eval tasks across 6 categories (`promql`, `logql`, `traceql`, `dashboards`, `incident_rca`, `error_recovery`), **79 deterministic checks**, `k=1`, `max_steps=8`, `temperature=0.0`. Full Wave 1–5 analysis in [reports/comparison.md](reports/comparison.md).
 
 ### Wave 4 — Blind-OOD External Real-World `v2` `.fadapt` (`--max-tokens 2048`, 0% procedural MCP templates)
 
@@ -61,8 +73,8 @@ src/neutrino_o11y/
                 # dataset_prep, mlx_lora, inkling2_lora (text-only VJP-safe), serve_mlx (:8001)
 research/neutrino2_format/  # FV51MAC1/FERMV510 specs + inspector, FADAPT01 spec + from-peft/from-mlx tool
 scripts/                    # setup_env.sh, run_neutrino2.sh, run_mlx_experiment.sh, run_o11y_bench_local.sh
-tests/                      # 40 unit + integration tests (format_re, gateway, grading, integration, training)
-reports/                    # comparison.md + Wave 1–4 per-model JSON/MD reports
+tests/                      # 47 unit + integration tests (format_re, gateway, grading, integration, training)
+reports/                    # comparison.md, o11y_bench_v1_1_comparison.md, perf_analysis.md, JSON/MD reports
 ```
 
 ## Quickstart & Exact Reproduction
@@ -71,7 +83,7 @@ Requires Python 3.14 on Apple Silicon (e.g., `/opt/homebrew/bin/python3.14`; Pyt
 
 ```bash
 ./scripts/setup_env.sh
-.venv/bin/pytest -v   # 40 passed
+.venv/bin/pytest -v   # 47 passed
 
 # Best config: Neutrino-2 + KV-Safe Observability RAG Gateway (91.7% Pass@1)
 ./scripts/run_neutrino2.sh

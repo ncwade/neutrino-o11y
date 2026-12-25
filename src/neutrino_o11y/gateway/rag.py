@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import math
 import re
 from collections import Counter
@@ -14,32 +15,29 @@ from neutrino_o11y.gateway.knowledge_base import DEFAULT_CHUNKS, KnowledgeChunk
 _TOKEN_RE = re.compile(r"[a-z0-9_]+")
 
 _ERROR_INDICATORS = (
-    "error",
     "parse error",
     "syntax error",
-    "invalid",
-    "not found",
-    "unknown metric",
-    "no such",
-    "unknown function",
     "bad_data",
+    "invalid parameter",
     "unexpected",
-    "failed",
-    "exception",
-    "mismatch",
-    "validation error",
+    "unknown metric",
+    "metric not found",
+    "no such metric",
+    "unknown function",
+    "expected type instant vector",
+    "empty stream",
+    "invalid trace",
+    "unknown intrinsic",
+    "dashboard not found",
+    "datasource not found",
+    "version mismatch",
+    "invalid argument",
     "missing required",
+    "validation error",
+    "type error",
+    "error calling tool",
     "empty result",
-    "no data",
-    "no logs",
-    "no traces",
-    "\"result\": []",
-    "\"result\":[]",
-    "\"traces\": []",
-    "\"traces\":[]",
-    "\"values\": []",
-    "\"status\": \"error\"",
-    "\"status\":\"error\"",
+    "series not found",
 )
 
 _DOMAIN_HINTS: dict[str, tuple[str, ...]] = {
@@ -107,26 +105,29 @@ def _infer_domains(text: str) -> list[str]:
     return matched
 
 
-def detect_error_context(
-    messages: Sequence[dict[str, Any]],
+def detect_tool_message_error(
+    msg: dict[str, Any],
     chunks: Sequence[KnowledgeChunk] = DEFAULT_CHUNKS,
 ) -> ErrorContext:
-    """Inspect the latest tool message(s) for errors or empty query results."""
-    tool_msgs = [m for m in messages if m.get("role") == "tool"]
-    if not tool_msgs:
+    """Detect whether a single ``role == "tool"`` message contains a real tool/query error.
+
+    Intentionally ignores bare empty responses (``[]``, ``{}``, ``null``) and normal data
+    payloads that happen to mention tool names (e.g. ``loki``, ``tempo``, ``promql``).
+    Strips any previously injected ``[O11y Recovery Hint]`` block so detection is idempotent.
+    """
+    if msg.get("role") != "tool":
         return ErrorContext(is_error=False)
 
-    # Check the most recent tool message (and the preceding one if multiple calls happened in parallel).
-    recent = tool_msgs[-2:]
-    combined = "\n".join(_extract_message_text(m) for m in recent).strip()
-    lower = combined.lower()
+    raw_text = _extract_message_text(msg)
+    clean_text = _strip_existing_marker_block(raw_text, RECOVERY_HINT_MARKER).strip()
+    lower = clean_text.lower()
+    tool_name = str(msg.get("name", ""))
+    domains = _infer_domains(f"{tool_name}\n{clean_text}")
 
-    # Check tool names if available.
-    tool_names = " ".join(str(m.get("name", "")) for m in recent)
-    domains = _infer_domains(f"{tool_names}\n{combined}")
+    # Never trigger false positives on bare empty payloads.
+    if lower in {"", "[]", "{}", "null", "none"}:
+        return ErrorContext(is_error=False, domains=tuple(domains))
 
-    # Also detect bare empty JSON arrays or {"data": {"result": []}}.
-    is_bare_empty = lower.strip() in {"[]", "{}", "null", "none"}
     matched_indicators = [ind for ind in _ERROR_INDICATORS if ind in lower]
     matched_patterns: list[str] = []
     for chunk in chunks:
@@ -134,17 +135,50 @@ def detect_error_context(
             if pat in lower and pat not in matched_patterns:
                 matched_patterns.append(pat)
 
-    is_err = bool(matched_indicators or matched_patterns or is_bare_empty)
+    # Check explicit structured JSON error envelopes (not Tempo spans or Loki log lines).
+    structured_error = False
+    if clean_text.startswith("{"):
+        try:
+            obj = json.loads(clean_text)
+        except ValueError:
+            obj = None
+        if isinstance(obj, dict):
+            if obj.get("isError") is True:
+                structured_error = True
+            elif obj.get("status") == "error" and ("error" in obj or "errorType" in obj):
+                structured_error = True
+            elif isinstance(obj.get("error"), str) and obj["error"].strip():
+                structured_error = True
+
+    if msg.get("isError") is True:
+        structured_error = True
+
+    is_err = bool(structured_error or matched_indicators or matched_patterns)
     if not is_err:
         return ErrorContext(is_error=False, domains=tuple(domains))
 
-    summary_text = combined[:240].replace("\n", " ")
     return ErrorContext(
         is_error=True,
-        summary=summary_text,
+        summary=clean_text[:240].replace("\n", " "),
         domains=tuple(domains),
-        matched_patterns=tuple(matched_patterns or matched_indicators[:4]),
+        matched_patterns=tuple(matched_patterns or matched_indicators[:4] or ["structured_error"]),
     )
+
+
+def detect_error_context(
+    messages: Sequence[dict[str, Any]],
+    chunks: Sequence[KnowledgeChunk] = DEFAULT_CHUNKS,
+) -> ErrorContext:
+    """Inspect the latest tool message(s) for genuine tool/query errors."""
+    tool_msgs = [m for m in messages if m.get("role") == "tool"]
+    if not tool_msgs:
+        return ErrorContext(is_error=False)
+
+    for msg in reversed(tool_msgs[-2:]):
+        ctx = detect_tool_message_error(msg, chunks)
+        if ctx.is_error:
+            return ctx
+    return detect_tool_message_error(tool_msgs[-1], chunks)
 
 
 class HybridRAGRetriever:
@@ -309,42 +343,19 @@ def detect_trailing_tool_error(
     messages: Sequence[dict[str, Any]],
     chunks: Sequence[KnowledgeChunk] = DEFAULT_CHUNKS,
 ) -> tuple[int | None, ErrorContext]:
-    """Inspect ONLY the trailing message if it is a tool message for errors/empty results."""
+    """Inspect ONLY the trailing message if it is a tool message for genuine errors."""
     if not messages or messages[-1].get("role") != "tool":
         return None, ErrorContext(is_error=False)
-
     idx = len(messages) - 1
-    msg = messages[idx]
-    text = _extract_message_text(msg).strip()
-    lower = text.lower()
-    tool_name = str(msg.get("name", ""))
-    domains = _infer_domains(f"{tool_name}\n{text}")
-
-    is_bare_empty = lower in {"[]", "{}", "null", "none"}
-    matched_indicators = [ind for ind in _ERROR_INDICATORS if ind in lower]
-    matched_patterns: list[str] = []
-    for chunk in chunks:
-        for pat in chunk.error_patterns:
-            if pat in lower and pat not in matched_patterns:
-                matched_patterns.append(pat)
-
-    is_err = bool(matched_indicators or matched_patterns or is_bare_empty)
-    if not is_err:
-        return idx, ErrorContext(is_error=False, domains=tuple(domains))
-
-    return idx, ErrorContext(
-        is_error=True,
-        summary=text[:240].replace("\n", " "),
-        domains=tuple(domains),
-        matched_patterns=tuple(matched_patterns or matched_indicators[:4]),
-    )
+    return idx, detect_tool_message_error(messages[idx], chunks)
 
 
 def get_first_user_text(messages: Sequence[dict[str, Any]]) -> str:
-    """Return text from ONLY the first user message so system RAG stays prefix-stable."""
+    """Return original text from ONLY the first user message (stripping any injected RAG block)."""
     for msg in messages:
         if msg.get("role") == "user":
-            return _extract_message_text(msg).strip()
+            text = _extract_message_text(msg)
+            return _strip_existing_marker_block(text, RAG_MARKER).strip()
     return ""
 
 
@@ -465,16 +476,21 @@ def inject_rag_context(
     recovery_top_k: int = 2,
     recovery_max_chars: int = 700,
 ) -> tuple[list[dict[str, Any]], list[RetrievalResult], ErrorContext]:
-    """Prefix-stable RAG injection for KV-cache reuse.
+    """Cross-task prefix-stable RAG injection for KV-cache reuse.
 
     1. Initial RAG context is computed deterministically from ONLY the first user
-       message and placed in the system/developer message, keeping the system prefix
-       byte-for-byte identical across every turn of a conversation.
-    2. When the trailing tool message contains an error or empty result, a compact
-       ``[O11y Recovery Hint]`` block is appended ONLY to that trailing tool message
-       (never mutating ``system`` or earlier turns ``0..N-1``).
+       message's original text and appended to that first user message, leaving
+       ``tools`` and ``system`` 100% untouched and byte-identical across ALL tasks
+       and ALL turns of a conversation (avoiding costly prefix-cache invalidation
+       and redundant ``.fkvsnap`` snapshots).
+    2. For EVERY ``role == "tool"`` message ``0..N`` that matches a real tool/query
+       error (never bare ``[]``/``{}`` or normal data), a deterministic, idempotent
+       ``[O11y Recovery Hint]`` block computed strictly from ``(first_user, name,
+       original_content)`` is appended to that message — guaranteeing that
+       ``messages[0..k]`` stays 100% byte-identical across turns ``k..N``.
     """
     cloned = [copy.deepcopy(m) for m in messages]
+    first_user_text = get_first_user_text(cloned)
     results = retriever.retrieve_for_first_user(cloned, top_k=top_k)
     block = format_rag_context(
         results,
@@ -484,9 +500,8 @@ def inject_rag_context(
     )
 
     if block:
-        injected_system = False
         for msg in cloned:
-            if msg.get("role") in ("system", "developer"):
+            if msg.get("role") == "user":
                 existing = msg.get("content")
                 if isinstance(existing, str):
                     base = _strip_existing_rag_block(existing)
@@ -501,23 +516,32 @@ def inject_rag_context(
                     msg["content"] = cleaned_parts
                 else:
                     msg["content"] = block
-                injected_system = True
                 break
-        if not injected_system:
-            cloned.insert(0, {"role": "system", "content": block})
 
-    trailing_idx, error_ctx = detect_trailing_tool_error(cloned, retriever.chunks)
-    if trailing_idx is not None and error_ctx.is_error:
-        trailing_msg = cloned[trailing_idx]
-        tname = str(trailing_msg.get("name", ""))
-        ttext = _extract_message_text(trailing_msg)[:400]
-        rec_query = "\n".join(p for p in (get_first_user_text(cloned), tname, ttext) if p)
-        rec_results = retriever.retrieve(rec_query, top_k=recovery_top_k, error_context=error_ctx)
-        # Prefer actual recovery chunks when available.
+    seen_ids = {r.chunk.id for r in results}
+    last_error_ctx = ErrorContext(is_error=False)
+    for msg in cloned:
+        if msg.get("role") != "tool":
+            continue
+        msg_err_ctx = detect_tool_message_error(msg, retriever.chunks)
+        if not msg_err_ctx.is_error:
+            continue
+        last_error_ctx = msg_err_ctx
+        tname = str(msg.get("name", ""))
+        clean_ttext = _strip_existing_marker_block(
+            _extract_message_text(msg), RECOVERY_HINT_MARKER
+        )[:400]
+        rec_query = "\n".join(p for p in (first_user_text, tname, clean_ttext) if p)
+        rec_results = retriever.retrieve(rec_query, top_k=recovery_top_k, error_context=msg_err_ctx)
         hint_block = format_recovery_hint(rec_results, max_chars=recovery_max_chars)
         if hint_block:
-            _append_hint_to_message(trailing_msg, hint_block)
-            seen_ids = {r.chunk.id for r in results}
-            results = list(results) + [r for r in rec_results if r.chunk.id not in seen_ids]
+            _append_hint_to_message(msg, hint_block)
+            for r in rec_results:
+                if r.chunk.id not in seen_ids:
+                    results = list(results) + [r]
+                    seen_ids.add(r.chunk.id)
 
-    return cloned, results, error_ctx
+    # Preserve accurate header signal for callers checking whether the latest tool turn errored.
+    _, trailing_ctx = detect_trailing_tool_error(cloned, retriever.chunks)
+    reported_ctx = trailing_ctx if trailing_ctx.is_error else last_error_ctx
+    return cloned, results, reported_ctx

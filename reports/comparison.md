@@ -1,9 +1,13 @@
-# Head-to-Head Local Observability Benchmark Comparison (Waves 1–4)
+# Head-to-Head Local Observability Benchmark Comparison (Waves 1–5)
 
-All runs executed **sequentially** on the same machine (**Apple M3 Pro, 36 GB unified RAM, macOS 27.2.1**) using the 100% local deterministic observability harness (`python -m neutrino_o11y.grading.harness`, **zero external API keys, zero LLM-as-a-judge**):
+All runs executed **sequentially** on the same machine (**Apple M3 Pro, 36 GB unified RAM, macOS 27.2.1**), **zero external API keys, zero LLM-as-a-judge**:
 
-- **Eval suite**: 24 text-only tasks (`split="eval"`, 6 categories × 4 tasks, **79 deterministic checks** total), `k=1`, `max_steps=8`, `temperature=0.0`.
-- **Full unit + integration suite**: `.venv/bin/pytest -v` → **`40 passed`** (`format_re`: 11, `gateway`: 10, `grading`: 8, `integration`: 3, `training`: 8).
+- **Live Docker `grafana/o11y-bench` v1.1 (Wave 5, stratified 18-task subset)**: see [o11y_bench_v1_1_comparison.md](o11y_bench_v1_1_comparison.md) for full details and [perf_analysis.md](perf_analysis.md) for profiling breakdown.
+  - **`O11y-1 Flash`** (cloud ref, 54t, k=3): **`94.4%` Pass@1 (51/54)**, **`0.9773` local reward** (official Claude Haiku 5.5: **`94.4%` / `0.9721`**; full 64-task official: **`81.2%` Pass^3 [52/64], `0.9721` reward**).
+  - **`Neutrino-2 + v2-fadapt s=0.25`** (4.84 GB + 2.19 MB, RAG=off): **`55.6%` Pass@1 (10/18)**, **`0.7403` Mean Reward**, **`77.8%` Det Checks**, **`100%` `grafana_api`**, **`66.7%` `investigation` / `loki_query` / `tempo_query`**, `178.0s/trial` (`2.03×` speedup, `0` intra-task KV resets, `0` 5xx).
+  - **`Neutrino-2 + KV-Safe RAG`** (4.84 GB): **`55.6%` Pass@1 (10/18)**, **`0.7296` Mean Reward**, **`77.8%` Det Checks**, **`100%` `grafana_api`**, **`66.7%` `prometheus_query` / `loki_query` / `tempo_query`**, **`143.7s/trial` (`2.51×` speedup, `227/227` OK & cached, `0` intra-task KV resets, `0` 5xx)**.
+- **Local deterministic eval suite (Waves 1–4)**: 24 text-only tasks (`split="eval"`, 6 categories × 4 tasks, **79 deterministic checks** total), `k=1`, `max_steps=8`, `temperature=0.0`.
+- **Full unit + integration suite**: `.venv/bin/pytest -v` → **`47 passed`** (`format_re`: 11, `gateway`: 13, `grading`: 12, `integration`: 3, `training`: 8).
 - **Anti-leakage & anti-contamination audit**:
   - Wave 1 `data/synth_o11y/trajectories.jsonl` (720 rows): **0** schema errors, **0** eval ID/prompt/8-gram/term collisions across 41+ forbidden terms and 12 disjoint train services.
   - Wave 2/3 `data/synth_o11y/inkling2/{train,valid}.jsonl` (1,787 train / 175 valid): **0** forbidden hits, **0** prompt hits.

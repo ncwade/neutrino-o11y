@@ -8,6 +8,7 @@ from neutrino_o11y.gateway.normalizer import (
     repair_json_string,
     strip_thinking,
 )
+from neutrino_o11y.gateway.proxy import compact_prometheus_tool_content
 from neutrino_o11y.gateway.rag import (
     RAG_MARKER,
     RECOVERY_HINT_MARKER,
@@ -15,6 +16,7 @@ from neutrino_o11y.gateway.rag import (
     HybridRAGRetriever,
     RetrievalResult,
     detect_error_context,
+    detect_tool_message_error,
     detect_trailing_tool_error,
     format_recovery_hint,
     get_first_user_text,
@@ -37,7 +39,9 @@ __all__ = [
     "RetrievalResult",
     "TrajectoryLogger",
     "TrajectoryRecord",
+    "compact_prometheus_tool_content",
     "detect_error_context",
+    "detect_tool_message_error",
     "detect_trailing_tool_error",
     "extract_text_tool_calls",
     "format_recovery_hint",

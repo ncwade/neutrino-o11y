@@ -174,13 +174,15 @@ def test_gateway_proxy_and_grading_harness_end_to_end(tmp_path: Path) -> None:
         assert "<think>" not in res.final_answer.lower()
         assert "</think>" not in res.final_answer.lower()
 
-    # Verify RAG context was injected into upstream prompts
+    # Verify RAG context was injected into the first user message while keeping system untouched
     assert captured
     for req in captured:
         sys_contents = " ".join(
             str(m.get("content", "")) for m in req["messages"] if m.get("role") in ("system", "developer")
         )
-        assert RAG_MARKER in sys_contents
+        assert RAG_MARKER not in sys_contents
+        first_user = next(str(m.get("content", "")) for m in req["messages"] if m.get("role") == "user")
+        assert RAG_MARKER in first_user
 
     # Verify dynamic error-recovery RAG triggered after MockGrafanaMCP returned an error
     assert any(h["error_recovery"] == "true" and h["rag_chunks"] for h in seen_headers)

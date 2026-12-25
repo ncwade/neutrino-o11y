@@ -331,7 +331,7 @@ DEFAULT_CHUNKS: tuple[KnowledgeChunk, ...] = (
         ),
         keywords=("error", "recovery", "promql", "parse error", "syntax", "unexpected", "invalid"),
         is_recovery=True,
-        error_patterns=("parse error", "bad_data", "invalid parameter", "unexpected", "unknown function", "expected type instant vector", "promql"),
+        error_patterns=("parse error", "bad_data", "invalid parameter", "unexpected", "unknown function", "expected type instant vector"),
     ),
     KnowledgeChunk(
         id="recovery-metric-not-found",
@@ -362,7 +362,7 @@ DEFAULT_CHUNKS: tuple[KnowledgeChunk, ...] = (
         ),
         keywords=("error", "recovery", "logql", "loki", "parse error", "empty", "streams"),
         is_recovery=True,
-        error_patterns=("logql", "loki", "parse error", "pipeline", "empty stream", "no logs", "syntax error", "stream selector"),
+        error_patterns=("parse error", "empty stream", "syntax error", "bad_data"),
     ),
     KnowledgeChunk(
         id="recovery-traceql-error",
@@ -377,7 +377,7 @@ DEFAULT_CHUNKS: tuple[KnowledgeChunk, ...] = (
         ),
         keywords=("error", "recovery", "traceql", "tempo", "trace", "empty", "syntax"),
         is_recovery=True,
-        error_patterns=("traceql", "tempo", "no traces", "\"traces\": []", "\"traces\":[]", "invalid trace", "unknown intrinsic"),
+        error_patterns=("parse error", "invalid trace", "unknown intrinsic"),
     ),
     KnowledgeChunk(
         id="recovery-dashboard-mcp",

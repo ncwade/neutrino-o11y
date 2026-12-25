@@ -1,0 +1,117 @@
+{
+  "selection_rule": "Deterministic alphabetical per category (3 x 6 = 18): up to 3 already-completed tasks from neutrino2-kv-rag-k3 sorted alphabetically, then remaining slots filled alphabetically from tasks-spec/<category>/ (never by pass/fail).",
+  "total_tasks": 18,
+  "categories": {
+    "dashboarding": {
+      "tasks": [
+        "dashboard-add-cache-lag-panels",
+        "dashboard-add-deployment-annotation",
+        "dashboard-add-retry-backlog-panels"
+      ],
+      "reused_from_run1": [
+        "dashboard-add-cache-lag-panels",
+        "dashboard-add-deployment-annotation",
+        "dashboard-add-retry-backlog-panels"
+      ],
+      "missing_for_run1": []
+    },
+    "grafana_api": {
+      "tasks": [
+        "audit-service-overview-datasources",
+        "audit-service-overview-variable",
+        "get-datasource-details"
+      ],
+      "reused_from_run1": [
+        "audit-service-overview-datasources",
+        "audit-service-overview-variable"
+      ],
+      "missing_for_run1": [
+        "get-datasource-details"
+      ]
+    },
+    "investigation": {
+      "tasks": [
+        "cache-incident-blast-radius",
+        "cache-refresh-lag-handoff",
+        "cache-rollout-trigger-check"
+      ],
+      "reused_from_run1": [
+        "cache-incident-blast-radius",
+        "cache-refresh-lag-handoff",
+        "cache-rollout-trigger-check"
+      ],
+      "missing_for_run1": []
+    },
+    "loki_query": {
+      "tasks": [
+        "find-slow-requests",
+        "logql-cache-refresh-peak-lag",
+        "logql-deployment-rollout-events"
+      ],
+      "reused_from_run1": [],
+      "missing_for_run1": [
+        "find-slow-requests",
+        "logql-cache-refresh-peak-lag",
+        "logql-deployment-rollout-events"
+      ]
+    },
+    "prometheus_query": {
+      "tasks": [
+        "check-service-health",
+        "promql-burn-rate-assessment",
+        "promql-cache-lag-vs-user-latency"
+      ],
+      "reused_from_run1": [
+        "check-service-health"
+      ],
+      "missing_for_run1": [
+        "promql-burn-rate-assessment",
+        "promql-cache-lag-vs-user-latency"
+      ]
+    },
+    "tempo_query": {
+      "tasks": [
+        "find-slow-traces",
+        "list-services-traces",
+        "trace-error-analysis"
+      ],
+      "reused_from_run1": [],
+      "missing_for_run1": [
+        "find-slow-traces",
+        "list-services-traces",
+        "trace-error-analysis"
+      ]
+    }
+  },
+  "tasks": [
+    "dashboard-add-cache-lag-panels",
+    "dashboard-add-deployment-annotation",
+    "dashboard-add-retry-backlog-panels",
+    "audit-service-overview-datasources",
+    "audit-service-overview-variable",
+    "get-datasource-details",
+    "cache-incident-blast-radius",
+    "cache-refresh-lag-handoff",
+    "cache-rollout-trigger-check",
+    "find-slow-requests",
+    "logql-cache-refresh-peak-lag",
+    "logql-deployment-rollout-events",
+    "check-service-health",
+    "promql-burn-rate-assessment",
+    "promql-cache-lag-vs-user-latency",
+    "find-slow-traces",
+    "list-services-traces",
+    "trace-error-analysis"
+  ],
+  "missing_for_run1": [
+    "get-datasource-details",
+    "find-slow-requests",
+    "logql-cache-refresh-peak-lag",
+    "logql-deployment-rollout-events",
+    "promql-burn-rate-assessment",
+    "promql-cache-lag-vs-user-latency",
+    "find-slow-traces",
+    "list-services-traces",
+    "trace-error-analysis"
+  ]
+}

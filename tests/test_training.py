@@ -255,3 +255,58 @@ def test_inkling2_lora_helpers_and_fadapt_module_guard() -> None:
     assert meta["trainable_tensors"] == 8
     assert meta["scale"] == pytest.approx(2.0)
 
+
+def test_real_world_data_contamination_and_cleaning_guards() -> None:
+    from neutrino_o11y.training.real_world_data import (
+        is_contaminated,
+        strip_thinking_and_anchor,
+    )
+
+    raw = (
+        "[DEVOPS TELEMETRY ANCHOR #12345]\nTask: Compare rate and irate.\n"
+        "<Thinking>\nStep 1...\n</Thinking>\nUse rate() for alerts."
+    )
+    cleaned = strip_thinking_and_anchor(raw)
+    assert "<Thinking>" not in cleaned
+    assert "DEVOPS TELEMETRY ANCHOR" not in cleaned
+    assert cleaned.endswith("Use rate() for alerts.")
+
+    # Blocked source (rmems research-only) rejected
+    assert is_contaminated(
+        {"id": "x1", "source": "rmems/observability-debug-trajectories", "messages": []},
+    ) == "blocked_source:rmems"
+
+    # Local eval service rejected
+    assert is_contaminated(
+        {
+            "id": "x2",
+            "source": "erayack/PromQL-Repair-10K",
+            "messages": [{"role": "user", "content": "Fix query for checkout service"}],
+        }
+    ) == "eval:checkout"
+
+    # grafana/o11y-bench distinctive phrase rejected
+    assert is_contaminated(
+        {
+            "id": "x3",
+            "source": "erayack/PromQL-Repair-10K",
+            "messages": [{"role": "user", "content": "Inspect cache refresh lag peak"}],
+        },
+        o11y_bench_phrases={"cache-refresh"},
+    ) == "o11y_bench:cache-refresh"
+
+    # Clean real-world example passes
+    assert is_contaminated(
+        {
+            "id": "x4",
+            "source": "erayack/PromQL-Repair-10K",
+            "messages": [{"role": "user", "content": "Fix query for nginx_ingress_requests"}],
+        },
+        o11y_bench_phrases={"cache-refresh"},
+    ) is None
+
+    # Fermion §4.1 license block enforced
+    with pytest.raises(ValueError, match="LICENSE VIOLATION"):
+        is_contaminated({"id": "x5", "source": "neutrino-2", "messages": []})
+
+

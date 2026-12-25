@@ -6,9 +6,19 @@ Standalone container inspector & `.fadapt` converter tooling is also published s
 
 ## Headline Benchmark Results (Apple M3 Pro, 36 GB RAM, macOS 27.2.1)
 
-24 text-only eval tasks across 6 categories (`promql`, `logql`, `traceql`, `dashboards`, `incident_rca`, `error_recovery`), **79 deterministic checks**, `k=1`, `max_steps=8`, `temperature=0.0`. Full Wave 1–3 analysis in [reports/comparison.md](reports/comparison.md).
+24 text-only eval tasks across 6 categories (`promql`, `logql`, `traceql`, `dashboards`, `incident_rca`, `error_recovery`), **79 deterministic checks**, `k=1`, `max_steps=8`, `temperature=0.0`. Full Wave 1–4 analysis in [reports/comparison.md](reports/comparison.md).
 
-### Wave 2 & 3 — `.fadapt` Scale Sweep & KV-Safe RAG (`--max-tokens 2048`)
+### Wave 4 — Blind-OOD External Real-World `v2` `.fadapt` (`--max-tokens 2048`, 0% procedural MCP templates)
+
+Trained exclusively on permissive external corpora (`PromQL-Repair-10K` `cc-by-4.0`, `Grafana-Community-Dashboards` `cc0-1.0`, `StarsMakeGalaxy` `apache-2.0`, `hermes-function-calling-v1` `apache-2.0` replay; `rmems` skipped; **583** eval + **16** `o11y-bench` contamination drops → **0** leaks):
+
+| Run (v2 Real-World External) | Scale | Pass@1 | Checks | Err Recovery | KV Cache Hits | 2048 Trunc. | PromQL | LogQL | TraceQL | Dash | RCA | Err Tasks | Avg Latency | tok/s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **W4: Neutrino-2 (+v2-fadapt s=0.25)** | **`0.25`** | **83.3%** (20/24) | **92.4%** (73/79) | 92.3% (12/13) | 98.3% (119/121) | **0** | 75% | 75% | **100%** | 50% | **100%** | **100%** | 24.05s | 29.1 |
+| **W4: Neutrino-2 (+v2-fadapt s=0.25 +KV-Safe RAG)** | `0.25` + RAG | **83.3%** (20/24) | 87.3% (69/79) | **100.0%** (9/9) | 62.8% (71/113) | **0** | **100%** | 75% | **100%** | 75% | 50% | **100%** | 41.36s | 15.3 |
+| **W4: Neutrino-2 (+v2-fadapt s=0.50)** | `0.50` | 79.2% (19/24) | 88.6% (70/79) | **100.0%** (16/16) | **98.4%** (121/123) | **0** | 75% | 75% | **100%** | 50% | 75% | **100%** | **22.51s** | 29.1 |
+
+### Wave 2 & 3 — `v1` Procedural `.fadapt` Scale Sweep & KV-Safe RAG (`--max-tokens 2048`)
 
 | Run | `.fadapt` Scale | Pass@1 | Checks | Err Recovery | KV Cache Hits | 2048 Trunc. | PromQL | LogQL | TraceQL | Dash | RCA | Err Tasks | Avg Latency | tok/s |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -51,8 +61,8 @@ src/neutrino_o11y/
                 # dataset_prep, mlx_lora, inkling2_lora (text-only VJP-safe), serve_mlx (:8001)
 research/neutrino2_format/  # FV51MAC1/FERMV510 specs + inspector, FADAPT01 spec + from-peft/from-mlx tool
 scripts/                    # setup_env.sh, run_neutrino2.sh, run_mlx_experiment.sh, run_o11y_bench_local.sh
-tests/                      # 39 unit + integration tests (format_re, gateway, grading, integration, training)
-reports/                    # comparison.md + Wave 1–3 per-model JSON/MD reports
+tests/                      # 40 unit + integration tests (format_re, gateway, grading, integration, training)
+reports/                    # comparison.md + Wave 1–4 per-model JSON/MD reports
 ```
 
 ## Quickstart & Exact Reproduction
@@ -61,7 +71,7 @@ Requires Python 3.14 on Apple Silicon (e.g., `/opt/homebrew/bin/python3.14`; Pyt
 
 ```bash
 ./scripts/setup_env.sh
-.venv/bin/pytest -v   # 39 passed in 3.86s
+.venv/bin/pytest -v   # 40 passed
 
 # Best config: Neutrino-2 + KV-Safe Observability RAG Gateway (91.7% Pass@1)
 ./scripts/run_neutrino2.sh

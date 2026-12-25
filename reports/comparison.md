@@ -1,18 +1,43 @@
-# Head-to-Head Local Observability Benchmark Comparison (Waves 1–3)
+# Head-to-Head Local Observability Benchmark Comparison (Waves 1–4)
 
 All runs executed **sequentially** on the same machine (**Apple M3 Pro, 36 GB unified RAM, macOS 27.2.1**) using the 100% local deterministic observability harness (`python -m neutrino_o11y.grading.harness`, **zero external API keys, zero LLM-as-a-judge**):
 
 - **Eval suite**: 24 text-only tasks (`split="eval"`, 6 categories × 4 tasks, **79 deterministic checks** total), `k=1`, `max_steps=8`, `temperature=0.0`.
-- **Full unit + integration suite**: `.venv/bin/pytest -v` → **`39 passed in 3.86s`** (`format_re`: 11, `gateway`: 10, `grading`: 8, `integration`: 3, `training`: 7).
-- **Anti-leakage audit**:
+- **Full unit + integration suite**: `.venv/bin/pytest -v` → **`40 passed`** (`format_re`: 11, `gateway`: 10, `grading`: 8, `integration`: 3, `training`: 8).
+- **Anti-leakage & anti-contamination audit**:
   - Wave 1 `data/synth_o11y/trajectories.jsonl` (720 rows): **0** schema errors, **0** eval ID/prompt/8-gram/term collisions across 41+ forbidden terms and 12 disjoint train services.
   - Wave 2/3 `data/synth_o11y/inkling2/{train,valid}.jsonl` (1,787 train / 175 valid): **0** forbidden hits, **0** prompt hits.
+  - Wave 4 `data/real_world_o11y/prepared/{train,valid}.jsonl` (**1,891 external examples, 0.0% in-house procedural MCP templates**): checked **41** local eval terms + **114** `grafana/o11y-bench` phrases → dropped **583** eval hits + **16** `o11y-bench` hits + **59** duplicates → **0** remaining leaks.
   - Gateway `DEFAULT_CHUNKS` (incl. `dashboard-checklist` & `mcp-rca-stop-rule`): **0** eval fixture leakage.
 - **License compliance audit (Fermion Community License 1.1 §4.1)**: **PASS** — zero Neutrino-2 / Fermion outputs in any Qwen3 or `Inkling-2-Mini` training data or scripts (only explicit license notices and programmatic blocklist guards).
 
 ---
 
-## Wave 3 — `.fadapt` Scale Sweep (Zero Retraining, `max_tokens=2048`)
+## Wave 4 — Blind-OOD External Real-World Corpora (`v2` `.fadapt`, `max_tokens=2048`)
+
+Trained on **100% external, permissive-license datasets** (**0.0% in-house procedural MCP templates**, **0** `rmems` research-only examples — raw copy deleted):
+- **76.8% real-world observability (1,452)**: `erayack/PromQL-Repair-10K` (`cc-by-4.0`, 1,344), `sandersaarond/Grafana-Community-Dashboards` (`cc0-1.0`, 107), `StarsMakeGalaxy/devops-promql-sre-curated-600` (`apache-2.0`, 1 unique clean after 540 eval-metric drops + 59 deduped).
+- **23.2% general tool-calling replay (439)**: `NousResearch/hermes-function-calling-v1` (`apache-2.0`, 439).
+- **Training (`lmstudio-community/Inkling-2-Mini-MLX-4bit`, text-only, `L18..L23`, `r=8`, `alpha=16`, `lr=3e-5`, `40` steps, `grad_accum=4`, `747.8s`, peak `27.19 GB`, `0 OOM`)**: `val_loss` **`0.8722 → 0.2467` (-71.7%)**; live logit delta `max_abs_diff = 1.558` (`s=0.50`) / `0.721` (`s=0.25`).
+
+| Run (v2 Real-World External Corpora) | `.fadapt` Scale | Pass@1 (Pass^1) | Checks Passed | Err Recovery | KV Cache Hits | 2048 Trunc. | PromQL | LogQL | TraceQL | Dash | RCA | Err Tasks | Avg Steps | Avg Latency | tok/s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **W4: Neutrino-2 (+v2-fadapt s=0.25)** | **`0.25`** | **83.3%** (20/24) | **92.4%** (73/79) | 92.3% (12/13) | 98.3% (119/121) | **0** | 75% | 75% | **100%** | 50% | **100%** | **100%** | 5.04 | 24.05s | 29.1 |
+| **W4: Neutrino-2 (+v2-fadapt s=0.25 +KV-Safe RAG)** | `0.25` + RAG | **83.3%** (20/24) | 87.3% (69/79) | **100.0%** (9/9) | 62.8% (71/113) | **0** | **100%** | 75% | **100%** | 75% | 50% | **100%** | **4.71** | 41.36s | 15.3 |
+| **W4: Neutrino-2 (+v2-fadapt s=0.50)** | `0.50` | 79.2% (19/24) | 88.6% (70/79) | **100.0%** (16/16) | **98.4%** (121/123) | **0** | 75% | 75% | **100%** | 50% | 75% | **100%** | 5.12 | **22.51s** | 29.1 |
+| *Reference: W2-A Neutrino-2 (raw, 2048)* | `0.00` | 79.2% (19/24) | 86.1% (68/79) | 93.8% (15/16) | 99.2% (117/118) | 0 | 75% | 75% | 100% | 50% | 75% | 100% | 4.92 | 20.90s | 29.9 |
+
+### Wave 4 Takeaways (v2 External Real-World vs. v1 Procedural)
+
+- **True blind-OOD generalization**: With **zero** in-house procedural MCP templates, `v2-fadapt s=0.25` beat raw `Neutrino-2` (**`83.3%` vs. `79.2%` Pass@1**), achieved the **highest non-RAG deterministic check score of any model (`73/79 = 92.4%`)** (beating v1 `s=0.50`'s `70/79`), and was the **only** run across all 4 waves to hit **`100.0%` Incident RCA (4/4)** (solving `eval-rca-03`).
+- **`v2` vs. `v1` comparison**:
+  - **Without RAG**: `v2 s=0.25` (`83.3%`, **73/79 checks**, **100% RCA**) outperformed `v1 s=0.50` (`83.3%`, 70/79 checks, 100% LogQL) on overall checks and multi-signal RCA while using zero procedural templates.
+  - **With KV-Safe RAG**: `v1 s=0.50 + RAG` (`91.7%`, 74/79) and `W2-B raw + RAG` (`91.7%`, **76/79**) stayed ahead of `v2 s=0.25 + RAG` (`83.3%`, 69/79, fastest RAG latency `41.36s`, `62.8%` KV cache hits, `100%` error recovery), likely because `v2`'s PromQL/Grafana-heavy training slightly overlapped with RAG's system prompt steering on `eval-rca-01`/`03` and `eval-dash-03`.
+- **Takeaway for production**: For raw fast serving (no proxy, **98.3% KV cache hits**, **24s/task**), `v2 s=0.25` is the strongest non-RAG checkpoint (**92.4% checks**, **100% RCA**). For peak Pass@1 (**91.7%**, **96.2% checks**, **100% Dashboards/PromQL/TraceQL/Error Recovery**), `Neutrino-2 + KV-Safe RAG` (`W2-B`) or `v1 s=0.50 + KV-Safe RAG` wins.
+
+---
+
+## Wave 3 — `v1` Procedural `.fadapt` Scale Sweep (Zero Retraining, `max_tokens=2048`)
 
 All `.fadapt` variants are exported directly from the **same** Apache-2.0 `Inkling-2-Mini-MLX-4bit` adapter (`artifacts/adapters/inkling2-mini-o11y-mlx/adapters.safetensors`, `L18..L23`, 30 pairs, `r=8`, `bfloat16`, **2,194,304 B / 2.194 MB**) via `fadapt_tool.py from-mlx --scale <S>`.
 
@@ -75,14 +100,15 @@ All `.fadapt` variants are exported directly from the **same** Apache-2.0 `Inkli
 
 All raw JSON reports and Markdown summaries are saved under `reports/` (local `.trajectories.jsonl` and `.log` files are gitignored):
 
-- **Wave 3**: `w3_neutrino2_fadapt_s050`, `w3_neutrino2_fadapt_s025`, `w3_neutrino2_fadapt_best_rag`
+- **Wave 4 (v2 external real-world)**: `w4_neutrino2_v2_s050`, `w4_neutrino2_v2_s025`, `w4_neutrino2_v2_best_rag`
+- **Wave 3 (v1 procedural)**: `w3_neutrino2_fadapt_s050`, `w3_neutrino2_fadapt_s025`, `w3_neutrino2_fadapt_best_rag`
 - **Wave 2**: `w2_neutrino2_raw`, `w2_neutrino2_rag`, `w2_neutrino2_fadapt`, `w2_neutrino2_fadapt_rag`
 - **Wave 1**: `neutrino2_raw`, `neutrino2_rag`, `qwen3_0.6b_base`, `qwen3_0.6b_ft`, `qwen3_1.7b_base`, `qwen3_1.7b_ft`, `qwen3_1.7b_ft_rag`
 
 ## Reproduction Commands
 
 ```bash
-# 1. Full unit + integration suite (39 passed)
+# 1. Full unit + integration suite (40 passed)
 .venv/bin/pytest -v
 
 # 2. Best configuration: Neutrino-2 + KV-Safe RAG Gateway (91.7% Pass@1, 96.2% checks)

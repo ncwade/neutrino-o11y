@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 from pathlib import Path
 
@@ -18,7 +19,15 @@ from neutrino_o11y.gateway.normalizer import (
     repair_json_string,
     strip_thinking,
 )
-from neutrino_o11y.gateway.proxy import ProxyConfig, compact_prometheus_tool_content, create_app
+from neutrino_o11y.gateway.proxy import (
+    ProxyConfig,
+    _compact_tool_messages,
+    compact_dashboard_tool_content,
+    compact_loki_tool_content,
+    compact_prometheus_tool_content,
+    compact_tempo_tool_content,
+    create_app,
+)
 from neutrino_o11y.gateway.rag import (
     RAG_MARKER,
     RECOVERY_HINT_MARKER,
@@ -42,8 +51,12 @@ def test_knowledge_base_covers_all_domains() -> None:
     assert {"promql", "logql", "traceql", "dashboard", "mcp", "error_recovery"} <= domains
     assert any(c.is_recovery for c in DEFAULT_CHUNKS)
     ids = {c.id for c in DEFAULT_CHUNKS}
+    assert len(DEFAULT_CHUNKS) == 25
     assert "dashboard-checklist" in ids
     assert "mcp-rca-stop-rule" in ids
+    assert "logql-exact-counts-vs-raw-logs" not in ids
+    assert "tempo-trace-id-and-ms-units" not in ids
+    assert "dashboard-preserve-existing-panels" not in ids
     # Ensure no eval service/fixture names leak into the general KB.
     all_text = " ".join(f"{c.title} {c.content} {' '.join(c.keywords)}" for c in DEFAULT_CHUNKS).lower()
     for forbidden in (
@@ -59,6 +72,9 @@ def test_knowledge_base_covers_all_domains() -> None:
         "commerce-overview",
         "tr-chk-",
         "eval-",
+        "o11y-bench",
+        "cache-refresh-lag",
+        "service-overview",
     ):
         assert forbidden not in all_text
 
@@ -394,6 +410,10 @@ async def test_proxy_semaphore_serialization_and_rag_disabled() -> None:
     )
     assert cfg.timeout_seconds == 600.0
     assert cfg.max_concurrent_upstream == 1
+    assert cfg.compact_prom_ranges is True
+    assert cfg.compact_loki is False
+    assert cfg.compact_tempo is False
+    assert cfg.compact_dashboard is False
 
     app = create_app(cfg, transport=httpx.MockTransport(handler))
     big_vals = [[1700000000.0 + i * 60, str(i)] for i in range(40)]
@@ -687,3 +707,367 @@ async def test_mcp_client_agent_loop() -> None:
     assert rec.metadata["steps"] == 2
     assert rec.messages[-1]["content"] == "Found prometheus uid=prom."
     assert any(m.get("role") == "tool" and "prom" in m.get("content", "") for m in rec.messages)
+
+
+def test_compact_loki_tool_content_shapes_truncation_and_idempotency() -> None:
+    # 1. mcp-grafana data list shape (60 lines -> triggers truncation note).
+    entries = [
+        {
+            "timestamp": f"17000000{i:02d}000000000",
+            "line": (
+                f'level=error service=worker msg="parse error unexpected token #{i}"'
+                if i % 10 == 0
+                else f'level=info service=worker msg="processed batch item {i} ok"'
+            ),
+            "labels": {"service": "worker", "level": "error" if i % 10 == 0 else "info"},
+        }
+        for i in range(60)
+    ]
+    raw_loki = json.dumps(
+        {
+            "data": entries,
+            "metadata": {"linesReturned": 60, "resultsTruncated": True, "totalLinesScanned": 420},
+        },
+        separators=(",", ":"),
+    )
+    comp = compact_loki_tool_content(raw_loki, max_lines=24, max_chars=6000)
+    assert len(comp) < len(raw_loki) * 0.65
+    parsed = json.loads(comp)
+    assert parsed["_compacted"] is True
+    assert parsed["returned_lines"] == 60
+    assert parsed["results_truncated"] is True
+    assert len(parsed["head"]) == 8
+    assert len(parsed["tail"]) == 8
+    assert parsed["stream_labels"]["service"]["worker"] == 60
+    assert parsed["error_patterns"]
+    assert "sum(count_over_time" in parsed["_compaction_note"]
+    assert "returned_lines=60" in parsed["_compaction_note"]
+    # Strict idempotency.
+    assert compact_loki_tool_content(comp, max_lines=24, max_chars=6000) == comp
+    # Compacted Loki output containing quoted "parse error" must NOT trigger a false-positive recovery hint!
+    assert detect_tool_message_error({"role": "tool", "name": "query_loki_logs", "content": comp}).is_error is False
+
+    # 2. mcp-grafana streams shape.
+    raw_streams = json.dumps(
+        {
+            "data": [],
+            "streams": [
+                {
+                    "labels": {"service_name": "mailer", "level": "warn"},
+                    "lines": [{"timestamp": f"1700000{i:03d}", "line": f"warn queue depth={i}"} for i in range(30)],
+                }
+            ],
+            "metadata": {"linesReturned": 30, "resultsTruncated": True},
+        },
+        separators=(",", ":"),
+    )
+    comp_st = compact_loki_tool_content(raw_streams, max_lines=24)
+    p_st = json.loads(comp_st)
+    assert p_st["_compacted"] is True and p_st["returned_lines"] == 30
+    assert "_compaction_note" in p_st
+    assert compact_loki_tool_content(comp_st, max_lines=24) == comp_st
+
+    # 3. Loki HTTP API {"data": {"result": [{"stream": ..., "values": [[ts, line], ...]}]}}.
+    raw_http = json.dumps(
+        {
+            "data": {
+                "result": [
+                    {
+                        "stream": {"job": "edge", "level": "info"},
+                        "values": [[str(1700000000 + i), f"req={i} status=200 latency_ms={i * 2}"] for i in range(55)],
+                    }
+                ]
+            }
+        },
+        separators=(",", ":"),
+    )
+    comp_http = compact_loki_tool_content(raw_http, max_lines=24)
+    p_http = json.loads(comp_http)
+    assert p_http["_compacted"] is True and p_http["returned_lines"] == 55
+    assert "_compaction_note" in p_http
+    assert compact_loki_tool_content(comp_http, max_lines=24) == comp_http
+
+    # 4. Raw multi-line log output fallback.
+    raw_text = "\n".join(
+        f"2026-01-01T00:00:{i:02d}Z level=info msg=tick val={i}" for i in range(40)
+    )
+    comp_raw = compact_loki_tool_content(raw_text, max_lines=24)
+    p_raw = json.loads(comp_raw)
+    assert p_raw["_compacted"] is True and p_raw["returned_lines"] == 40
+    assert compact_loki_tool_content(comp_raw, max_lines=24) == comp_raw
+
+
+def test_compact_tempo_tool_content_ms_traceid_and_idempotency() -> None:
+    full_hex_tid = "0123456789abcdef0123456789abcdef"
+
+    # 1. mcp-grafana v2 get_tempo_trace with UnixNano -> exact ms conversion.
+    v2_trace = json.dumps(
+        {
+            "status": "success",
+            "metrics": {"inspectedBytes": 4096},
+            "trace": {
+                "traceId": full_hex_tid,
+                "services": [
+                    {
+                        "serviceName": "edge-router",
+                        "scopes": [
+                            {
+                                "name": "http",
+                                "spans": [
+                                    {
+                                        "spanId": "aaa1",
+                                        "name": "GET /orders",
+                                        "startTimeUnixNano": "1700000000000000000",
+                                        "endTimeUnixNano": "1700000001250500000",  # 1250.5 ms
+                                        "attributes": {"http.method": "GET", "http.status_code": 500},
+                                        "status": {"code": "ERROR", "message": "upstream failure"},
+                                    }
+                                ],
+                            }
+                        ],
+                    },
+                    {
+                        "serviceName": "billing-db",
+                        "scopes": [
+                            {
+                                "name": "sql",
+                                "spans": [
+                                    {
+                                        "spanId": "bbb2",
+                                        "parentSpanId": "aaa1",
+                                        "name": "SELECT ledger",
+                                        "startTimeUnixNano": "1700000000100000000",
+                                        "endTimeUnixNano": "1700000001200000000",  # 1100.0 ms
+                                        "attributes": {"db.system": "postgres", "http.status_code": 200},
+                                        "status": {"code": "OK"},
+                                    }
+                                ],
+                            }
+                        ],
+                    },
+                ],
+            },
+        },
+        separators=(",", ":"),
+    )
+    comp_v2 = compact_tempo_tool_content(v2_trace, max_spans=10)
+    pv2 = json.loads(comp_v2)
+    assert pv2["_compacted"] is True
+    tsum = pv2["_trace_summary"]
+    assert tsum["traceID"] == full_hex_tid
+    assert tsum["unit"] == "ms"
+    assert tsum["total_spans"] == 2
+    assert tsum["root_span"]["service"] == "edge-router"
+    assert tsum["root_span"]["duration_ms"] == 1250.5
+    assert len(tsum["error_spans"]) == 1
+    assert tsum["error_spans"][0]["status_message"] == "upstream failure"
+    assert tsum["slowest_spans"][0]["duration_ms"] == 1250.5
+    assert tsum["slowest_spans"][1]["duration_ms"] == 1100.0
+    assert compact_tempo_tool_content(comp_v2, max_spans=10) == comp_v2
+
+    # 2. Standard OTLP batches with base64 traceId -> decoded to exact 32-char hex verbatim.
+    b64_tid = base64.b64encode(bytes.fromhex(full_hex_tid)).decode("ascii")
+    otlp = json.dumps(
+        {
+            "batches": [
+                {
+                    "resource": {"attributes": [{"key": "service.name", "value": {"stringValue": "mailer"}}]},
+                    "scopeSpans": [
+                        {
+                            "spans": [
+                                {
+                                    "traceId": b64_tid,
+                                    "spanId": "cc",
+                                    "name": "send",
+                                    "startTimeUnixNano": "2000000000000000000",
+                                    "endTimeUnixNano": "2000000000342125000",  # 342.125 ms
+                                    "attributes": [{"key": "http.route", "value": {"stringValue": "/send"}}],
+                                    "status": {"code": "STATUS_CODE_ERROR", "message": "smtp timeout"},
+                                }
+                            ]
+                        }
+                    ],
+                }
+            ]
+        },
+        separators=(",", ":"),
+    )
+    comp_otlp = compact_tempo_tool_content(otlp)
+    po = json.loads(comp_otlp)
+    assert po["_trace_summary"]["traceID"] == full_hex_tid
+    assert po["_trace_summary"]["traceID_raw"] == b64_tid
+    assert po["_trace_summary"]["root_span"]["duration_ms"] == 342.125
+    assert po["_trace_summary"]["error_spans"][0]["status_message"] == "smtp timeout"
+    assert compact_tempo_tool_content(comp_otlp) == comp_otlp
+
+    # 3. search_tempo_traces keeps error traces + full traceIDs.
+    search = json.dumps(
+        {
+            "traces": [
+                {
+                    "traceID": full_hex_tid,
+                    "rootServiceName": "edge-router",
+                    "rootTraceName": "POST /pay",
+                    "startTimeUnixNano": "1700000000000000000",
+                    "durationMs": 912,
+                    "spanSet": {"spans": [{"big": "x" * 2000}], "matched": 1},
+                    "serviceStats": {"edge-router": {"spanCount": 4, "errorCount": 1}},
+                }
+            ],
+            "metrics": {"totalBlocks": 2},
+        },
+        separators=(",", ":"),
+    )
+    comp_s = compact_tempo_tool_content(search)
+    assert len(comp_s) < len(search) * 0.4
+    ps = json.loads(comp_s)
+    assert ps["_trace_summary"]["kind"] == "search_traces"
+    assert ps["_trace_summary"]["error_traces"] == 1
+    assert ps["_trace_summary"]["traces"][0]["traceID"] == full_hex_tid
+    assert ps["_trace_summary"]["traces"][0]["duration_ms"] == 912.0
+    assert compact_tempo_tool_content(comp_s) == comp_s
+
+
+def test_compact_dashboard_tool_content_preserves_structure_and_idempotency() -> None:
+    def _make_panel(pid: int, y: int, h: int) -> dict:
+        return {
+            "id": pid,
+            "title": f"Panel {pid}",
+            "type": "timeseries",
+            "gridPos": {"x": 0, "y": y, "w": 24, "h": h},
+            "datasource": {"type": "prometheus", "uid": "prom-main"},
+            "targets": [{"refId": "A", "expr": f"rate(metric_{pid}[5m])"}],
+            "overrides": [],
+            "links": [],
+            "transformations": [],
+            "options": {
+                "tooltip": {"mode": "multi", "sort": "desc", "padding": "x" * 400},
+                "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["mean", "max", "last"]},
+                "orientation": "horizontal",
+            },
+            "fieldConfig": {
+                "defaults": {
+                    "unit": "ms",
+                    "mappings": [],
+                    "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": None}, {"color": "red", "value": 500}]},
+                    "custom": {
+                        "axisBorderShow": False,
+                        "fillOpacity": 12,
+                        "drawStyle": "line",
+                        "lineInterpolation": "smooth",
+                        "extraNote": "y" * 600,
+                    },
+                },
+                "overrides": [],
+            },
+        }
+
+    raw_dash = json.dumps(
+        {
+            "dashboard": {
+                "uid": "svc-overview",
+                "title": "Service Overview",
+                "version": 4,
+                "schemaVersion": 39,
+                "time": {"from": "now-1h", "to": "now"},
+                "templating": {"list": [{"name": "service", "type": "query"}]},
+                "annotations": {"list": [{"name": "Deploys", "enable": True}]},
+                "links": [],
+                "panels": [_make_panel(1, 0, 8), _make_panel(2, 8, 10), _make_panel(5, 18, 6)],
+            },
+            "meta": {"version": 4},
+        },
+        separators=(",", ":"),
+    )
+    assert len(raw_dash) > 8000 or len(raw_dash) > 2000
+    comp = compact_dashboard_tool_content(raw_dash, max_chars=2000)
+    assert len(comp) < len(raw_dash) * 0.65
+    pd = json.loads(comp)
+    assert pd["_compacted"] is True
+    assert pd["_existing_panel_count"] == 3
+    assert pd["_next_grid_y"] == 24
+    assert pd["_next_panel_id"] == 6
+    assert "get_dashboard_by_uid" in pd["_dashboard_edit_note"]
+    d = pd["dashboard"]
+    assert d["uid"] == "svc-overview"
+    assert d["version"] == 4
+    assert d["schemaVersion"] == 39
+    assert d["time"] == {"from": "now-1h", "to": "now"}
+    assert d["templating"]["list"][0]["name"] == "service"
+    assert d["annotations"]["list"][0]["name"] == "Deploys"
+    assert len(d["panels"]) == 3
+    for p in d["panels"]:
+        assert p["targets"][0]["expr"].startswith("rate(")
+        assert p["fieldConfig"]["defaults"]["unit"] == "ms"
+        assert p["fieldConfig"]["defaults"]["thresholds"]["steps"][1]["value"] == 500
+        assert "overrides" not in p
+        assert "links" not in p
+        assert "tooltip" not in p.get("options", {})
+    # Strict idempotency.
+    assert compact_dashboard_tool_content(comp, max_chars=2000) == comp
+    # Small dashboard untouched.
+    small = json.dumps({"dashboard": {"uid": "small", "panels": [_make_panel(1, 0, 4)]}})
+    assert compact_dashboard_tool_content(small, max_chars=50000) == small
+
+
+def test_all_compactors_preserve_kv_prefix_across_turns() -> None:
+    rag = HybridRAGRetriever()
+    full_hex_tid = "abcdef0123456789abcdef0123456789"
+    base_msgs = [
+        {"role": "system", "content": "You are an SRE."},
+        {"role": "user", "content": "Investigate latency and logs for worker"},
+        {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "query_loki_logs", "arguments": "{}"}}],
+        },
+        {
+            "role": "tool",
+            "tool_call_id": "c1",
+            "name": "query_loki_logs",
+            "content": json.dumps(
+                {
+                    "data": [{"timestamp": f"1700000{i:03d}", "line": f"level=error msg=timeout #{i}", "labels": {"service": "worker"}} for i in range(60)],
+                    "metadata": {"linesReturned": 60, "resultsTruncated": True},
+                }
+            ),
+        },
+    ]
+    t1_comp = _compact_tool_messages(
+        base_msgs, compact_loki=True, compact_tempo=True, compact_dashboard=True
+    )
+    t1_out, _, _ = inject_rag_context(t1_comp, rag)
+
+    turn2_msgs = base_msgs + [
+        {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [{"id": "c2", "type": "function", "function": {"name": "get_tempo_trace", "arguments": "{}"}}],
+        },
+        {
+            "role": "tool",
+            "tool_call_id": "c2",
+            "name": "get_tempo_trace",
+            "content": json.dumps(
+                {
+                    "trace": {
+                        "traceId": full_hex_tid,
+                        "services": [
+                            {
+                                "serviceName": "worker",
+                                "scopes": [{"name": "s", "spans": [{"spanId": "1", "name": "op", "startTimeUnixNano": "1000000", "endTimeUnixNano": "9000000", "status": {"code": "OK"}}]}],
+                            }
+                        ],
+                    }
+                }
+            ),
+        },
+    ]
+    t2_comp = _compact_tool_messages(
+        turn2_msgs, compact_loki=True, compact_tempo=True, compact_dashboard=True
+    )
+    t2_out, _, _ = inject_rag_context(t2_comp, rag)
+
+    # Every prior message messages[0..len(t1_out)-1] MUST be byte-for-byte identical.
+    assert t2_out[: len(t1_out)] == t1_out
+    assert json.loads(t2_out[-1]["content"])["_trace_summary"]["root_span"]["duration_ms"] == 8.0

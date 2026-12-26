@@ -8,7 +8,12 @@ from neutrino_o11y.gateway.normalizer import (
     repair_json_string,
     strip_thinking,
 )
-from neutrino_o11y.gateway.proxy import compact_prometheus_tool_content
+from neutrino_o11y.gateway.proxy import (
+    compact_dashboard_tool_content,
+    compact_loki_tool_content,
+    compact_prometheus_tool_content,
+    compact_tempo_tool_content,
+)
 from neutrino_o11y.gateway.rag import (
     RAG_MARKER,
     RECOVERY_HINT_MARKER,
@@ -39,7 +44,10 @@ __all__ = [
     "RetrievalResult",
     "TrajectoryLogger",
     "TrajectoryRecord",
+    "compact_dashboard_tool_content",
+    "compact_loki_tool_content",
     "compact_prometheus_tool_content",
+    "compact_tempo_tool_content",
     "detect_error_context",
     "detect_tool_message_error",
     "detect_trailing_tool_error",

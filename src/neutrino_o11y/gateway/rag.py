@@ -128,6 +128,11 @@ def detect_tool_message_error(
     if lower in {"", "[]", "{}", "null", "none"}:
         return ErrorContext(is_error=False, domains=tuple(domains))
 
+    # Compacted payloads represent successful structured data responses; never trigger
+    # false-positive recovery hints on quoted log lines/error patterns inside them.
+    if clean_text.startswith("{") and ('"_compacted":true' in clean_text or '"_compacted": true' in clean_text):
+        return ErrorContext(is_error=False, domains=tuple(domains))
+
     matched_indicators = [ind for ind in _ERROR_INDICATORS if ind in lower]
     matched_patterns: list[str] = []
     for chunk in chunks:

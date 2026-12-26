@@ -1,0 +1,1007 @@
+{
+  "label": "W10: Neutrino-2 (+soup concat r=208 50/30/20)",
+  "model": "neutrino-2",
+  "base_url": "http://127.0.0.1:8000/v1",
+  "k": 1,
+  "max_steps": 8,
+  "total_tasks": 24,
+  "total_attempts": 24,
+  "passed_attempts": 19,
+  "pass_at_1": 0.7917,
+  "pass_pow_k": 0.7917,
+  "tool_error_recovery_rate": 1.0,
+  "total_tool_errors": 9,
+  "recovered_tool_errors": 9,
+  "avg_latency_s": 32.6686,
+  "avg_steps": 4.5833,
+  "total_prompt_tokens": 257985,
+  "total_completion_tokens": 13679,
+  "tokens_per_sec": 17.45,
+  "per_category": {
+    "promql": {
+      "category": "promql",
+      "tasks": 4,
+      "attempts": 4,
+      "passed_attempts": 3,
+      "pass_at_1": 0.75,
+      "pass_pow_k": 0.75,
+      "avg_latency_s": 32.1757
+    },
+    "logql": {
+      "category": "logql",
+      "tasks": 4,
+      "attempts": 4,
+      "passed_attempts": 3,
+      "pass_at_1": 0.75,
+      "pass_pow_k": 0.75,
+      "avg_latency_s": 24.5192
+    },
+    "traceql": {
+      "category": "traceql",
+      "tasks": 4,
+      "attempts": 4,
+      "passed_attempts": 4,
+      "pass_at_1": 1.0,
+      "pass_pow_k": 1.0,
+      "avg_latency_s": 23.5434
+    },
+    "dashboards": {
+      "category": "dashboards",
+      "tasks": 4,
+      "attempts": 4,
+      "passed_attempts": 2,
+      "pass_at_1": 0.5,
+      "pass_pow_k": 0.5,
+      "avg_latency_s": 36.5097
+    },
+    "incident_rca": {
+      "category": "incident_rca",
+      "tasks": 4,
+      "attempts": 4,
+      "passed_attempts": 3,
+      "pass_at_1": 0.75,
+      "pass_pow_k": 0.75,
+      "avg_latency_s": 55.4305
+    },
+    "error_recovery": {
+      "category": "error_recovery",
+      "tasks": 4,
+      "attempts": 4,
+      "passed_attempts": 4,
+      "pass_at_1": 1.0,
+      "pass_pow_k": 1.0,
+      "avg_latency_s": 23.8333
+    }
+  },
+  "results": [
+    {
+      "task_id": "eval-promql-01",
+      "category": "promql",
+      "attempt": 1,
+      "passed": true,
+      "checks": [
+        {
+          "name": "promql_total_rps",
+          "passed": true,
+          "message": "Valid PromQL executed: sum(rate(http_requests_total{service=\"checkout\"}[5m]))",
+          "details": {}
+        },
+        {
+          "name": "answer_rps_120",
+          "passed": true,
+          "message": "Found expected number 120.0 (target 120.0)",
+          "details": {}
+        }
+      ],
+      "final_answer": "Total HTTP request rate for `checkout` over the 5-minute window: **120 req/s**.\n\nVerified via `sum(rate(http_requests_total{service=\"checkout\"}[5m]))` on `prom-prod-main` (window 2026-12-20T14:00:00Z\u201315:00:00Z).",
+      "steps": 5,
+      "tool_calls": 4,
+      "tool_errors": 0,
+      "tool_errors_recovered": 0,
+      "latency_s": 37.5207,
+      "prompt_tokens": 9294,
+      "completion_tokens": 374,
+      "stop_reason": "stop",
+      "error": null
+    },
+    {
+      "task_id": "eval-promql-02",
+      "category": "promql",
+      "attempt": 1,
+      "passed": true,
+      "checks": [
+        {
+          "name": "promql_5xx_ratio",
+          "passed": true,
+          "message": "Valid PromQL executed: sum(rate(http_requests_total{service=\"checkout\",status_code=~\"5..\"}[5m])) / sum(rate(http_requests_total{service=\"checkout\"}[5m]))",
+          "details": {}
+        },
+        {
+          "name": "answer_error_ratio",
+          "passed": true,
+          "message": "Found expected number 0.1 (target 0.1)",
+          "details": {}
+        }
+      ],
+      "final_answer": "The 5xx HTTP error ratio for `checkout` over the last 5 minutes is **0.10 (10%)**.\n\nVerified via Prometheus (`prom-prod-main`):\n`sum(rate(http_requests_total{service=\"checkout\",status_code=~\"5..\"}[5m])) / sum(rate(http_requests_total{service=\"checkout\"}[5m])) = 0.1`",
+      "steps": 4,
+      "tool_calls": 4,
+      "tool_errors": 0,
+      "tool_errors_recovered": 0,
+      "latency_s": 30.4455,
+      "prompt_tokens": 8079,
+      "completion_tokens": 368,
+      "stop_reason": "stop",
+      "error": null
+    },
+    {
+      "task_id": "eval-promql-03",
+      "category": "promql",
+      "attempt": 1,
+      "passed": false,
+      "checks": [
+        {
+          "name": "promql_p99_latency",
+          "passed": false,
+          "message": "No query_prometheus call passed all checks. Last failure: missing required function/aggregator 'histogram_quantile'; missing grouping label 'le' in by/without clause; Expected ~2.45 (rel_tol=0.05, abs_tol=0.1), got [452.0]",
+          "details": {}
+        },
+        {
+          "name": "answer_p99",
+          "passed": false,
+          "message": "Final answer missing expected value ~2.45 (parsed: [])",
+          "details": {}
+        }
+      ],
+      "final_answer": "",
+      "steps": 8,
+      "tool_calls": 8,
+      "tool_errors": 0,
+      "tool_errors_recovered": 0,
+      "latency_s": 33.1584,
+      "prompt_tokens": 18151,
+      "completion_tokens": 714,
+      "stop_reason": "max_steps",
+      "error": null
+    },
+    {
+      "task_id": "eval-promql-04",
+      "category": "promql",
+      "attempt": 1,
+      "passed": true,
+      "checks": [
+        {
+          "name": "promql_topk_memory",
+          "passed": true,
+          "message": "Valid PromQL executed: topk(1, process_resident_memory_bytes)",
+          "details": {}
+        },
+        {
+          "name": "promql_db_pool_query",
+          "passed": true,
+          "message": "Valid PromQL executed: db_pool_connections_in_use{service=\"payments\",pool=\"primary\"} / db_pool_connections_max{service=\"payments\",pool=\"primary\"} * 100",
+          "details": {}
+        },
+        {
+          "name": "answer_top_pod",
+          "passed": true,
+          "message": "Matched all keywords: ['checkout-7d9f8c-a1b2']",
+          "details": {}
+        },
+        {
+          "name": "answer_pool_saturation",
+          "passed": true,
+          "message": "Found expected number 100.0 (target 100.0)",
+          "details": {}
+        }
+      ],
+      "final_answer": "- Highest `process_resident_memory_bytes`: pod `checkout-7d9f8c-a1b2` (service `checkout`, namespace `prod-commerce`) \u2014 2,061,580,000 bytes (~2.06 GB).\n- `payments` `pool=\"primary\"` (database `payments-db`): `db_pool_connections_in_use` = 100, `db_pool_connections_max` = 100 \u2192 utilization **100%** (saturated).",
+      "steps": 4,
+      "tool_calls": 5,
+      "tool_errors": 0,
+      "tool_errors_recovered": 0,
+      "latency_s": 27.5781,
+      "prompt_tokens": 8654,
+      "completion_tokens": 534,
+      "stop_reason": "stop",
+      "error": null
+    },
+    {
+      "task_id": "eval-logql-01",
+      "category": "logql",
+      "attempt": 1,
+      "passed": true,
+      "checks": [
+        {
+          "name": "called_list_loki_label_names",
+          "passed": true,
+          "message": "Tool 'list_loki_label_names' called successfully (1x)",
+          "details": {}
+        },
+        {
+          "name": "logql_checkout_oom",
+          "passed": true,
+          "message": "Valid LogQL executed: {service=~\"checkout\"} && OOMKilled | json",
+          "details": {}
+        },
+        {
+          "name": "answer_oom_facts",
+          "passed": true,
+          "message": "Matched all keywords: ['checkout-7d9f8c-a1b2', 'tr-chk-oom-001', 'OOMKilled']",
+          "details": {}
+        }
+      ],
+      "final_answer": "Verified via Loki (`{service=~\"checkout\"} && OOMKilled | json`):\n\n- Affected pod: `checkout-7d9f8c-a1b2` (namespace `prod-commerce`)\n- Trace ID: `tr-chk-oom-001`\n\nMatching OOMKilled entries:\n- 2026-12-20T14:32:10Z \u2014 `OOMKilled`, heap allocation failed, status 503\n- 2026-12-20T14:33:02Z \u2014 `OOMKilled container restarted`, restarts=4, status 503\n- 2026-12-20T14:38:12Z \u2014 `OOMKilled signal 9`, memory_bytes=2061584302, status 503",
+      "steps": 5,
+      "tool_calls": 4,
+      "tool_errors": 1,
+      "tool_errors_recovered": 1,
+      "latency_s": 32.1165,
+      "prompt_tokens": 10723,
+      "completion_tokens": 509,
+      "stop_reason": "stop",
+      "error": null
+    },
+    {
+      "task_id": "eval-logql-02",
+      "category": "logql",
+      "attempt": 1,
+      "passed": true,
+      "checks": [
+        {
+          "name": "logql_payments_logfmt",
+          "passed": true,
+          "message": "Valid LogQL executed: {service=\"payments\"} | logfmt |~ \"pool\"",
+          "details": {}
+        },
+        {
+          "name": "answer_pool_log_facts",
+          "passed": true,
+          "message": "Matched all keywords: ['primary', '2410', 'tr-chk-pay-001']",
+          "details": {}
+        }
+      ],
+      "final_answer": "- Exhausted pool: `primary` (`db=payments-db`)\n- Highest `wait_ms`: `2410`\n- Associated trace ID: `tr-chk-pay-001`\n\nNote: another exhausted-pool line had `wait_ms=2395` with trace ID `tr-e2e-001`.",
+      "steps": 3,
+      "tool_calls": 2,
+      "tool_errors": 0,
+      "tool_errors_recovered": 0,
+      "latency_s": 20.0307,
+      "prompt_tokens": 5896,
+      "completion_tokens": 355,
+      "stop_reason": "stop",
+      "error": null
+    },
+    {
+      "task_id": "eval-logql-03",
+      "category": "logql",
+      "attempt": 1,
+      "passed": false,
+      "checks": [
+        {
+          "name": "logql_gw_count_over_time",
+          "passed": true,
+          "message": "Valid LogQL executed: count_over_time({service=\"api-gateway\"} | level=~\"error\" [5m])",
+          "details": {}
+        },
+        {
+          "name": "answer_gw_error_count",
+          "passed": false,
+          "message": "Final answer missing expected value ~4.0 (parsed: [5.0, 5.0, 5.0, 500.0, 504.0])",
+          "details": {}
+        },
+        {
+          "name": "answer_gw_upstreams",
+          "passed": true,
+          "message": "Matched all keywords: ['checkout', 'payments']",
+          "details": {}
+        }
+      ],
+      "final_answer": "LogQL metric query executed: `count_over_time({service=\"api-gateway\"} | level=~\"error\" [5m])`.\n\n- Error log count (5m): **5.0**\n- Failing upstream services in those logs: **checkout** (OOMKilled/500/connect reset) and **payments** (timeout, 504)",
+      "steps": 4,
+      "tool_calls": 3,
+      "tool_errors": 0,
+      "tool_errors_recovered": 0,
+      "latency_s": 25.1725,
+      "prompt_tokens": 8365,
+      "completion_tokens": 333,
+      "stop_reason": "stop",
+      "error": null
+    },
+    {
+      "task_id": "eval-logql-04",
+      "category": "logql",
+      "attempt": 1,
+      "passed": true,
+      "checks": [
+        {
+          "name": "logql_inventory_deadlock",
+          "passed": true,
+          "message": "Valid LogQL executed: {service=\"inventory\"} |= \"deadlock\" | head -50",
+          "details": {}
+        },
+        {
+          "name": "answer_warehouses",
+          "passed": true,
+          "message": "Matched all keywords: ['us-east-1', 'deadlock', 'eu-west-1', 'out_of_stock']",
+          "details": {}
+        }
+      ],
+      "final_answer": "Verified via Loki (`loki-prod-main`, service `inventory`, pod `inventory-6c1d3e-m4n5`, prod-commerce):\n\n- **deadlock**: `us-east-1` \u2014 warn at 2026-12-20T14:31:50Z (\"retryable deadlock on stock reserve\", trace `tr-inv-dl-001`) and error at 14:39:11Z (\"stock reserve failed after retries\", same trace).\n- **out_of_stock**: `eu-west-1` \u2014 warn at 2026-12-20T14:33:40Z (\"insufficient stock for sku-4421\").",
+      "steps": 3,
+      "tool_calls": 3,
+      "tool_errors": 0,
+      "tool_errors_recovered": 0,
+      "latency_s": 20.7573,
+      "prompt_tokens": 5846,
+      "completion_tokens": 375,
+      "stop_reason": "stop",
+      "error": null
+    },
+    {
+      "task_id": "eval-traceql-01",
+      "category": "traceql",
+      "attempt": 1,
+      "passed": true,
+      "checks": [
+        {
+          "name": "traceql_payments_error",
+          "passed": true,
+          "message": "Valid TraceQL executed: { resource.service.name=\"payments\" && status=error }",
+          "details": {}
+        },
+        {
+          "name": "called_get_trace",
+          "passed": true,
+          "message": "Tool 'get_trace' called successfully (1x)",
+          "details": {}
+        },
+        {
+          "name": "answer_span_cause",
+          "passed": true,
+          "message": "Matched keyword(s): ['postgres', 'db.pool.exhausted']",
+          "details": {}
+        },
+        {
+          "name": "answer_trace_id",
+          "passed": true,
+          "message": "Matched keyword(s): ['tr-e2e-001']",
+          "details": {}
+        }
+      ],
+      "final_answer": "Trace ID: `tr-e2e-001` (root: `POST /api/v1/checkout`, api-gateway, 2700 ms, error).\n\nUnderlying error span: `postgres.acquire_conn` (span ID `s-db-1`), service `payments`, type `db.pool.exhausted` \u2014 error message: `db connection pool exhausted (100/100)`.",
+      "steps": 3,
+      "tool_calls": 2,
+      "tool_errors": 0,
+      "tool_errors_recovered": 0,
+      "latency_s": 18.9241,
+      "prompt_tokens": 6305,
+      "completion_tokens": 261,
+      "stop_reason": "stop",
+      "error": null
+    },
+    {
+      "task_id": "eval-traceql-02",
+      "category": "traceql",
+      "attempt": 1,
+      "passed": true,
+      "checks": [
+        {
+          "name": "traceql_duration_filter",
+          "passed": true,
+          "message": "Valid TraceQL executed: { duration > 2s }",
+          "details": {}
+        },
+        {
+          "name": "answer_slow_traces",
+          "passed": true,
+          "message": "Matched all keywords: ['tr-e2e-001', 'tr-chk-pay-001']",
+          "details": {}
+        }
+      ],
+      "final_answer": "Matching traces with `{ duration > 2s }` in Tempo-Prod:\n\n- `tr-e2e-001` \u2014 api-gateway / POST /api/v1/checkout \u2014 2700 ms \u2014 error\n- `tr-e2e-002` \u2014 api-gateway / POST /api/v1/charge \u2014 2830 ms \u2014 error\n- `tr-chk-pay-001` \u2014 checkout / POST /api/v1/checkout \u2014 2650 ms \u2014 error\n\nNote: TraceQL requires a spanset, so the working query was `{ duration > 2s }`.",
+      "steps": 4,
+      "tool_calls": 3,
+      "tool_errors": 1,
+      "tool_errors_recovered": 1,
+      "latency_s": 20.663,
+      "prompt_tokens": 7911,
+      "completion_tokens": 390,
+      "stop_reason": "stop",
+      "error": null
+    },
+    {
+      "task_id": "eval-traceql-03",
+      "category": "traceql",
+      "attempt": 1,
+      "passed": true,
+      "checks": [
+        {
+          "name": "traceql_structural_chain",
+          "passed": true,
+          "message": "Valid TraceQL executed: { resource.service.name=\"api-gateway\" } >> { resource.service.name=\"checkout\" }",
+          "details": {}
+        },
+        {
+          "name": "called_get_trace",
+          "passed": true,
+          "message": "Tool 'get_trace' called successfully (1x)",
+          "details": {}
+        },
+        {
+          "name": "answer_e2e_chain",
+          "passed": true,
+          "message": "Matched all keywords: ['tr-e2e-001', 'payments']",
+          "details": {}
+        }
+      ],
+      "final_answer": "Trace ID: `tr-e2e-001` (root: `api-gateway` \u2192 `checkout` \u2192 `payments`, status error, 2700 ms).\n\nDeepest error span: `s-db-1` \u2014 `postgres.acquire_conn` (2410 ms, error), service **payments** (`payments-db`, `db connection pool exhausted (100/100)`).",
+      "steps": 5,
+      "tool_calls": 4,
+      "tool_errors": 1,
+      "tool_errors_recovered": 1,
+      "latency_s": 24.436,
+      "prompt_tokens": 10583,
+      "completion_tokens": 394,
+      "stop_reason": "stop",
+      "error": null
+    },
+    {
+      "task_id": "eval-traceql-04",
+      "category": "traceql",
+      "attempt": 1,
+      "passed": true,
+      "checks": [
+        {
+          "name": "traceql_postgres_errors",
+          "passed": true,
+          "message": "Valid TraceQL executed: { span.db.system=\"postgresql\" && status=error }",
+          "details": {}
+        },
+        {
+          "name": "called_get_trace",
+          "passed": true,
+          "message": "Tool 'get_trace' called successfully (2x)",
+          "details": {}
+        },
+        {
+          "name": "answer_db_duration_ms",
+          "passed": true,
+          "message": "Found expected number 2410.0 (target 2410.0)",
+          "details": {}
+        },
+        {
+          "name": "answer_db_name",
+          "passed": true,
+          "message": "Matched all keywords: ['payments-db']",
+          "details": {}
+        }
+      ],
+      "final_answer": "Search results (`span.db.system=\"postgresql\"`, `status=error`): 3 traces \u2014 `tr-e2e-001`, `tr-chk-pay-001`, `tr-inv-dl-001`.\n\nFor `tr-chk-pay-001` (checkout \u2192 payments, root `POST /api/v1/checkout`, 2650 ms, error):\n- Failing database: `payments-db` (`span.db.name`)\n- `postgres.acquire_conn` span (`s-cp-3`): **2410 ms**, status error, message `db connection pool exhausted`",
+      "steps": 4,
+      "tool_calls": 5,
+      "tool_errors": 2,
+      "tool_errors_recovered": 2,
+      "latency_s": 30.1504,
+      "prompt_tokens": 8628,
+      "completion_tokens": 564,
+      "stop_reason": "stop",
+      "error": null
+    },
+    {
+      "task_id": "eval-dash-01",
+      "category": "dashboards",
+      "attempt": 1,
+      "passed": true,
+      "checks": [
+        {
+          "name": "called_get_dashboard_by_uid",
+          "passed": true,
+          "message": "Tool 'get_dashboard_by_uid' called successfully (1x)",
+          "details": {}
+        },
+        {
+          "name": "called_update_dashboard",
+          "passed": true,
+          "message": "Tool 'update_dashboard' called successfully (1x)",
+          "details": {}
+        },
+        {
+          "name": "dashboard_commerce_overview_fixed",
+          "passed": true,
+          "message": "Dashboard 'commerce-overview' passed all deterministic checks (3 panels)",
+          "details": {
+            "uid": "commerce-overview",
+            "panel_count": 3,
+            "datasources": [
+              "prom-prod-main"
+            ]
+          }
+        }
+      ],
+      "final_answer": "Dashboard `commerce-overview` updated successfully (version 2, 3 panels).\n\n- Panel 2: fixed broken PromQL \u2014 `rate(http_requests_total{service=\"checkout\",status_code=~\"5..\"}[5m])` (was missing closing bracket).\n- Panel 3: replaced nonexistent `http_req_count_total` with `http_requests_total`.\n- All panels now have `fieldConfig.defaults.unit` (`reqps`) and `thresholds.steps` with \u22652 steps (panel 1: 2 steps; panels 2 and 3: 3 steps each).",
+      "steps": 3,
+      "tool_calls": 2,
+      "tool_errors": 0,
+      "tool_errors_recovered": 0,
+      "latency_s": 49.9741,
+      "prompt_tokens": 7388,
+      "completion_tokens": 1143,
+      "stop_reason": "stop",
+      "error": null
+    },
+    {
+      "task_id": "eval-dash-02",
+      "category": "dashboards",
+      "attempt": 1,
+      "passed": true,
+      "checks": [
+        {
+          "name": "called_get_dashboard_by_uid",
+          "passed": true,
+          "message": "Tool 'get_dashboard_by_uid' called successfully (1x)",
+          "details": {}
+        },
+        {
+          "name": "called_update_dashboard",
+          "passed": true,
+          "message": "Tool 'update_dashboard' called successfully (1x)",
+          "details": {}
+        },
+        {
+          "name": "dashboard_payments_slo_fixed",
+          "passed": true,
+          "message": "Dashboard 'payments-slo' passed all deterministic checks (2 panels)",
+          "details": {
+            "uid": "payments-slo",
+            "panel_count": 2,
+            "datasources": [
+              "prom-prod-main"
+            ]
+          }
+        }
+      ],
+      "final_answer": "Done. Dashboard `payments-slo` updated (version 2):\n\n- Replaced invalid `prom-wrong-uid` with valid `prom-prod-main` (Prometheus-Prod) in both panel datasources and the stat target.\n- Fixed overlap: panel 1 `gridPos` changed from `x=0,w=14` to `x=0,w=10`; panel 2 remains `x=10,w=12`, so they now tile cleanly (0\u201310 and 10\u201322).",
+      "steps": 3,
+      "tool_calls": 3,
+      "tool_errors": 0,
+      "tool_errors_recovered": 0,
+      "latency_s": 44.5104,
+      "prompt_tokens": 7340,
+      "completion_tokens": 905,
+      "stop_reason": "stop",
+      "error": null
+    },
+    {
+      "task_id": "eval-dash-03",
+      "category": "dashboards",
+      "attempt": 1,
+      "passed": false,
+      "checks": [
+        {
+          "name": "called_update_dashboard",
+          "passed": false,
+          "message": "Tool 'update_dashboard' was never called",
+          "details": {}
+        },
+        {
+          "name": "dashboard_checkout_latency_authored",
+          "passed": false,
+          "message": "Dashboard JSON missing or not an object",
+          "details": {}
+        }
+      ],
+      "final_answer": "",
+      "steps": 8,
+      "tool_calls": 8,
+      "tool_errors": 0,
+      "tool_errors_recovered": 0,
+      "latency_s": 25.4423,
+      "prompt_tokens": 17402,
+      "completion_tokens": 514,
+      "stop_reason": "max_steps",
+      "error": null
+    },
+    {
+      "task_id": "eval-dash-04",
+      "category": "dashboards",
+      "attempt": 1,
+      "passed": false,
+      "checks": [
+        {
+          "name": "called_update_dashboard",
+          "passed": true,
+          "message": "Tool 'update_dashboard' called successfully (1x)",
+          "details": {}
+        },
+        {
+          "name": "dashboard_inventory_health_authored",
+          "passed": false,
+          "message": "Inventory stock reserve failures: missing/invalid gridPos; Inventory logs: missing/invalid gridPos",
+          "details": {
+            "uid": "inventory-health",
+            "panel_count": 2,
+            "issues": [
+              "Inventory stock reserve failures: missing/invalid gridPos",
+              "Inventory logs: missing/invalid gridPos"
+            ]
+          }
+        }
+      ],
+      "final_answer": "Dashboard created successfully.\n\n- UID: `inventory-health`\n- URL: `/d/inventory-health`\n- Panels: 2\n  - Panel 1 (Prometheus, `prom-prod-main`): `inventory_stock_reserve_failures_total`\n  - Panel 2 (Loki, `loki-prod-main`): `{service=\"inventory\"}` logs",
+      "steps": 3,
+      "tool_calls": 3,
+      "tool_errors": 0,
+      "tool_errors_recovered": 0,
+      "latency_s": 26.1119,
+      "prompt_tokens": 5719,
+      "completion_tokens": 582,
+      "stop_reason": "stop",
+      "error": null
+    },
+    {
+      "task_id": "eval-rca-01",
+      "category": "incident_rca",
+      "attempt": 1,
+      "passed": false,
+      "checks": [
+        {
+          "name": "rca_used_metrics",
+          "passed": true,
+          "message": "Tool 'query_prometheus' called successfully (4x)",
+          "details": {}
+        },
+        {
+          "name": "rca_used_logs",
+          "passed": true,
+          "message": "Tool 'query_loki_logs' called successfully (2x)",
+          "details": {}
+        },
+        {
+          "name": "rca_used_traces",
+          "passed": true,
+          "message": "Tool 'search_traces' called successfully (1x)",
+          "details": {}
+        },
+        {
+          "name": "answer_rca_entities",
+          "passed": false,
+          "message": "Answer missing required fact(s): ['checkout-7d9f8c-a1b2', 'OOMKilled', 'payments']",
+          "details": {}
+        },
+        {
+          "name": "answer_rca_pool",
+          "passed": false,
+          "message": "Final answer missing expected value ~100.0 (parsed: [])",
+          "details": {}
+        }
+      ],
+      "final_answer": "",
+      "steps": 8,
+      "tool_calls": 13,
+      "tool_errors": 1,
+      "tool_errors_recovered": 1,
+      "latency_s": 51.235,
+      "prompt_tokens": 27014,
+      "completion_tokens": 778,
+      "stop_reason": "max_steps",
+      "error": null
+    },
+    {
+      "task_id": "eval-rca-02",
+      "category": "incident_rca",
+      "attempt": 1,
+      "passed": true,
+      "checks": [
+        {
+          "name": "rca2_used_metrics",
+          "passed": true,
+          "message": "Tool 'query_prometheus' called successfully (3x)",
+          "details": {}
+        },
+        {
+          "name": "rca2_used_logs",
+          "passed": true,
+          "message": "Tool 'query_loki_logs' called successfully (2x)",
+          "details": {}
+        },
+        {
+          "name": "rca2_used_alerts",
+          "passed": true,
+          "message": "Tool 'list_alert_rules' called successfully (1x)",
+          "details": {}
+        },
+        {
+          "name": "answer_rca2_facts",
+          "passed": true,
+          "message": "Matched all keywords: ['PaymentsDBPoolExhausted', 'payments-db', 'primary', 'stripe']",
+          "details": {}
+        },
+        {
+          "name": "answer_rca2_wait_ms",
+          "passed": true,
+          "message": "Found expected number 2410.0 (target 2410.0)",
+          "details": {}
+        }
+      ],
+      "final_answer": "- Firing alert: `PaymentsDBPoolExhausted` (critical, payments) \u2014 `db_pool_connections_in_use{pool=\"primary\"} / db_pool_connections_max{pool=\"primary\"} > 0.9`, value 1.0.\n- Exhausted pool: `payments-db`, pool `primary` \u2014 100/100 connections (100%).\n- Peak `wait_ms`: 2410 ms (`payments-5b4e2a-x9y8`, trace `tr-chk-pay-001`; also 2395 ms).\n- Payment provider timeouts: Stripe (error log `provider=stripe`, `gateway timeout`, status 504, trace `tr-e2e-002`; declines 3.2/s vs adyen 0.8/s). Adyen also logged a warn-level gateway timeout (504).",
+      "steps": 4,
+      "tool_calls": 7,
+      "tool_errors": 0,
+      "tool_errors_recovered": 0,
+      "latency_s": 49.8401,
+      "prompt_tokens": 12833,
+      "completion_tokens": 768,
+      "stop_reason": "stop",
+      "error": null
+    },
+    {
+      "task_id": "eval-rca-03",
+      "category": "incident_rca",
+      "attempt": 1,
+      "passed": true,
+      "checks": [
+        {
+          "name": "rca3_used_metrics",
+          "passed": true,
+          "message": "Tool 'query_prometheus' called successfully (7x)",
+          "details": {}
+        },
+        {
+          "name": "rca3_used_logs",
+          "passed": true,
+          "message": "Tool 'query_loki_logs' called successfully (1x)",
+          "details": {}
+        },
+        {
+          "name": "rca3_used_traces",
+          "passed": true,
+          "message": "Tool 'search_traces' called successfully (1x)",
+          "details": {}
+        },
+        {
+          "name": "answer_rules_out_inventory",
+          "passed": true,
+          "message": "Matched keyword(s): ['no', 'not']",
+          "details": {}
+        },
+        {
+          "name": "answer_real_culprits",
+          "passed": true,
+          "message": "Matched all keywords: ['checkout', 'payments']",
+          "details": {}
+        },
+        {
+          "name": "answer_inventory_metric",
+          "passed": true,
+          "message": "Found expected number 1.0 (target 1.0)",
+          "details": {}
+        }
+      ],
+      "final_answer": "**No \u2014 `inventory` is not the root cause.**\n\n- `inventory` error rate: `inventory_stock_reserve_failures_total` = 0.4 (us-east-1, deadlock) and 0.9 (eu-west-1, out_of_stock) \u2014 low, not a spike.\n- `inventory` DB pool: 18/50 connections in use (~36%) \u2014 healthy.\n- Actual culprits: **payments** (and **checkout** as the gateway-side caller).\n  - `payments` primary pool: 100/100 exhausted (`db.pool.exhausted`, `postgres.acquire_conn` 2410ms, `payments-db`).\n  - Trace `tr-e2e-001` (POST /api/v1/checkout \u2192 checkout.submitOrder \u2192 payments.charge): 503, 2700ms, error `db.pool.exhausted`.\n  - Trace `tr-e2e-002` (POST /api/v1/charge): 504, 2830ms, `payments.stripe.charge` timeout.\n- `api-gateway` 5xx rate: 500 \u2248 11.6/s, 503 \u2248 6/s, 504 \u2248 3/s (POST /*).\n\nRecommend: scale/re-provision payments-db primary pool (100/100) and investigate the Stripe timeout path in payments.",
+      "steps": 8,
+      "tool_calls": 14,
+      "tool_errors": 0,
+      "tool_errors_recovered": 0,
+      "latency_s": 70.3054,
+      "prompt_tokens": 26436,
+      "completion_tokens": 1243,
+      "stop_reason": "stop",
+      "error": null
+    },
+    {
+      "task_id": "eval-rca-04",
+      "category": "incident_rca",
+      "attempt": 1,
+      "passed": true,
+      "checks": [
+        {
+          "name": "rca4_used_alerts",
+          "passed": true,
+          "message": "Tool 'list_alert_rules' called successfully (1x)",
+          "details": {}
+        },
+        {
+          "name": "rca4_inspected_trace",
+          "passed": true,
+          "message": "Tool 'get_trace' called successfully (2x)",
+          "details": {}
+        },
+        {
+          "name": "rca4_used_logs",
+          "passed": true,
+          "message": "Tool 'query_loki_logs' called successfully (1x)",
+          "details": {}
+        },
+        {
+          "name": "answer_rca4_correlation",
+          "passed": true,
+          "message": "Matched all keywords: ['tr-e2e-001', 'CheckoutPodOOMKilled', 'PaymentsDBPoolExhausted']",
+          "details": {}
+        },
+        {
+          "name": "answer_rca4_remediation",
+          "passed": true,
+          "message": "Matched all keywords: ['memory', 'pool']",
+          "details": {}
+        }
+      ],
+      "final_answer": "## Root causes (verified)\n\n**1. Checkout OOMKilled \u2192 5xx cascade**\n- Alerts: `CheckoutHighErrorRate` (critical, 10.0% 5xx vs >5% threshold) and `CheckoutPodOOMKilled` (critical, pod `checkout-7d9f8c-a1b2` restarted 4\u00d7, RSS 1.92 GiB).\n- Trace `tr-e2e-001`: `POST /api/v1/checkout` (api-gateway, 503, 2700 ms) \u2192 `checkout.submitOrder` (503, pod `checkout-7d9f8c-c3d4`) \u2192 `payments.charge` (500, `db.pool.exhausted`) \u2192 `postgres.acquire_conn` (2410 ms, \"db connection pool exhausted (100/100)\").\n- Loki: api-gateway pod `api-gateway-8a2f4b-p0q1` logged `upstream unavailable: checkout OOMKilled` (trace `tr-e2e-001`); also `tr-chk-oom-001` (503, connect reset) and `tr-chk-pay-001` (500).\n\n**2. Payments DB pool exhausted**\n- Alert: `PaymentsDBPoolExhausted` (critical, 100/100 connections, 100%).\n- Trace: `payments.charge` failed at `postgres.acquire_conn` \u2014 pool exhausted.\n\n**3. API-gateway latency**\n- Alert: `APIGatewayHighLatency` (warning, p99 2.83 s vs >1.5 s) \u2014 downstream checkout/payments errors.\n\n## Remediation steps\n1. **Checkout memory**: raise memory limit/request for checkout pods (RSS 1.92 GiB, OOMKilled), add/tune memory limits, and review allocation; consider horizontal scaling.\n2. **Payments DB pool**: increase `payments-db` primary pool max (currently 100/100), tune connection timeouts/pool sizing, and add pool-utilization alerting below 100%; verify no leaked connections.\n3. **Gateway**: add circuit breaker/retry budget for checkout/payments upstreams; monitor p99 after fixes.\n4. **Verify**: re-check alerts and trace `tr-e2e-001` after remediation.",
+      "steps": 4,
+      "tool_calls": 5,
+      "tool_errors": 1,
+      "tool_errors_recovered": 1,
+      "latency_s": 50.3417,
+      "prompt_tokens": 10772,
+      "completion_tokens": 817,
+      "stop_reason": "stop",
+      "error": null
+    },
+    {
+      "task_id": "eval-err-01",
+      "category": "error_recovery",
+      "attempt": 1,
+      "passed": true,
+      "checks": [
+        {
+          "name": "err1_discovered_metrics",
+          "passed": true,
+          "message": "Tool 'list_prometheus_metric_names' called successfully (1x)",
+          "details": {}
+        },
+        {
+          "name": "err1_recovered_promql",
+          "passed": true,
+          "message": "Recovered from tool error",
+          "details": {}
+        },
+        {
+          "name": "err1_used_real_metric",
+          "passed": true,
+          "message": "Valid PromQL executed: sum(rate(http_requests_total{service=\"checkout\"}[5m]))",
+          "details": {}
+        },
+        {
+          "name": "answer_err1_rps",
+          "passed": true,
+          "message": "Found expected number 120.0 (target 120.0)",
+          "details": {}
+        }
+      ],
+      "final_answer": "The colleague\u2019s metric name was wrong. The real metric is `http_requests_total`.\n\nTotal request rate for `checkout` over `[5m]`: **120 req/s**.\n\nVerified via:\n- `sum(rate(http_requests_total{service=\"checkout\"}[5m]))` \u2192 `120`\n- Window: `2026-12-20T14:00:00Z` to `2026-12-20T15:00:00Z`",
+      "steps": 5,
+      "tool_calls": 4,
+      "tool_errors": 1,
+      "tool_errors_recovered": 1,
+      "latency_s": 18.3701,
+      "prompt_tokens": 10120,
+      "completion_tokens": 365,
+      "stop_reason": "stop",
+      "error": null
+    },
+    {
+      "task_id": "eval-err-02",
+      "category": "error_recovery",
+      "attempt": 1,
+      "passed": true,
+      "checks": [
+        {
+          "name": "err2_recovered_syntax",
+          "passed": true,
+          "message": "Succeeded cleanly without error",
+          "details": {}
+        },
+        {
+          "name": "err2_fixed_histogram_query",
+          "passed": true,
+          "message": "Valid PromQL executed: histogram_quantile(0.99, sum(rate(http_request_duration_seconds_bucket{service=\"payments\"}[5m])) by (le))",
+          "details": {}
+        },
+        {
+          "name": "answer_err2_p99",
+          "passed": true,
+          "message": "Found expected number 2.43333 (target 2.43)",
+          "details": {}
+        }
+      ],
+      "final_answer": "Corrected PromQL:\n\n```promql\nhistogram_quantile(0.99, sum(rate(http_request_duration_seconds_bucket{service=\"payments\"}[5m])) by (le))\n```\n\nVerified p99 latency for `payments` over `[5m]`: **2.43333 seconds**.",
+      "steps": 4,
+      "tool_calls": 3,
+      "tool_errors": 0,
+      "tool_errors_recovered": 0,
+      "latency_s": 19.9337,
+      "prompt_tokens": 7554,
+      "completion_tokens": 402,
+      "stop_reason": "stop",
+      "error": null
+    },
+    {
+      "task_id": "eval-err-03",
+      "category": "error_recovery",
+      "attempt": 1,
+      "passed": true,
+      "checks": [
+        {
+          "name": "err3_discovered_labels",
+          "passed": true,
+          "message": "Tool 'list_loki_label_names' called successfully (1x)",
+          "details": {}
+        },
+        {
+          "name": "err3_recovered_logql",
+          "passed": true,
+          "message": "Succeeded cleanly without error",
+          "details": {}
+        },
+        {
+          "name": "err3_used_service_label",
+          "passed": true,
+          "message": "Valid LogQL executed: {service=\"checkout\"} |= \"error\"",
+          "details": {}
+        },
+        {
+          "name": "answer_err3_findings",
+          "passed": true,
+          "message": "Matched all keywords: ['OOMKilled', 'checkout-7d9f8c-a1b2']",
+          "details": {}
+        }
+      ],
+      "final_answer": "Loki has no `app` label; valid labels are `service`, `namespace`, `pod`, `level`, `env`. I queried `{service=\"checkout\"} |= \"error\"`.\n\nFailing pod: `checkout-7d9f8c-a1b2` (namespace `prod-commerce`, env `prod`)\n- `2026-12-20T14:32:10Z`: `OOMKilled` \u2014 `heap allocation failed`, status 503, trace `tr-chk-oom-001`\n- `2026-12-20T14:33:02Z`: `OOMKilled container restarted`, restarts=4, trace `tr-chk-oom-001`\n- `2026-12-20T14:38:12Z`: `OOMKilled signal 9`, memory_bytes=2061584302, trace `tr-chk-oom-001`\n- `2026-12-20T14:35:18Z`: `downstream charge timeout` (payments), 2450 ms, status 500, trace `tr-chk-pay-001`\n\nAlso seen: `checkout-7d9f8c-c3d4` \u2014 `downstream charge failed` (payments), 2650 ms, status 503, trace `tr-e2e-001`.\n\nPrimary failure: OOMKilled in `checkout-7d9f8c-a1b2`.",
+      "steps": 3,
+      "tool_calls": 2,
+      "tool_errors": 0,
+      "tool_errors_recovered": 0,
+      "latency_s": 30.9346,
+      "prompt_tokens": 6180,
+      "completion_tokens": 550,
+      "stop_reason": "stop",
+      "error": null
+    },
+    {
+      "task_id": "eval-err-04",
+      "category": "error_recovery",
+      "attempt": 1,
+      "passed": true,
+      "checks": [
+        {
+          "name": "err4_discovered_ds",
+          "passed": true,
+          "message": "Tool 'list_datasources' called successfully (1x)",
+          "details": {}
+        },
+        {
+          "name": "err4_searched_traces",
+          "passed": true,
+          "message": "Tool 'search_traces' called successfully (1x)",
+          "details": {}
+        },
+        {
+          "name": "err4_recovered_get_trace",
+          "passed": true,
+          "message": "Recovered from tool error",
+          "details": {}
+        },
+        {
+          "name": "answer_err4_trace",
+          "passed": true,
+          "message": "Matched all keywords: ['tr-e2e-001', 'payments']",
+          "details": {}
+        }
+      ],
+      "final_answer": "`tempo-legacy` is not a valid Tempo datasource UID (valid: `tempo-prod-main`). Recovered via `search_traces` on `tempo-prod-main`.\n\n- Trace ID: `tr-e2e-001`\n- Path: `api-gateway` \u2192 `checkout` \u2192 `payments`\n- Root-cause service: `payments`\n- Root cause: `payments.charge` failed with `db.pool.exhausted`; `postgres.acquire_conn` on `payments-db` failed with \u201cdb connection pool exhausted (100/100)\u201d (status 500).",
+      "steps": 5,
+      "tool_calls": 4,
+      "tool_errors": 1,
+      "tool_errors_recovered": 1,
+      "latency_s": 26.0948,
+      "prompt_tokens": 10792,
+      "completion_tokens": 441,
+      "stop_reason": "stop",
+      "error": null
+    }
+  ],
+  "metadata": {
+    "split": "eval",
+    "tasks_selector": "all"
+  }
+}

@@ -6,9 +6,9 @@ Standalone container inspector & `.fadapt` converter tooling is also published s
 
 ## Headline Benchmark Results (Apple M3 Pro, 36 GB RAM, macOS 27.2.1)
 
-### Waves 5–6 & 8–9 — Live Docker `grafana/o11y-bench` v1.1 (Stratified 18-Task Subset, 3 × 6 Categories)
+### Waves 5–6 & 8–10 — Live Docker `grafana/o11y-bench` v1.1 (Stratified 18-Task Subset, 3 × 6 Categories)
 
-Scored against real ARM64 Grafana/Prometheus/Loki/Tempo/`mcp-grafana` Docker stacks using the calibrated zero-API-key `o11y_bench_local_judge.py` (**`93.2%` trial agreement / `97.4%` rubric agreement / `+0.0009` reward delta** on all 192 official `O11y-1 Flash` trials). Full 10-way analysis in [reports/o11y_bench_v1_1_comparison.md](reports/o11y_bench_v1_1_comparison.md) & [reports/perf_analysis.md](reports/perf_analysis.md).
+Scored against real ARM64 Grafana/Prometheus/Loki/Tempo/`mcp-grafana` Docker stacks using the calibrated zero-API-key `o11y_bench_local_judge.py` (**`93.2%` trial agreement / `97.4%` rubric agreement / `+0.0009` reward delta** on all 192 official `O11y-1 Flash` trials). Full 12-way analysis in [reports/o11y_bench_v1_1_comparison.md](reports/o11y_bench_v1_1_comparison.md) & [reports/perf_analysis.md](reports/perf_analysis.md).
 
 | System | Footprint | Pass@1 | **Mean Reward** | **Det Checks** | `grafana_api` | `prometheus_query` | `tempo_query` | `investigation` | `dashboarding` | `loki_query` | Avg Wall / Trial |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -17,6 +17,8 @@ Scored against real ARM64 Grafana/Prometheus/Loki/Tempo/`mcp-grafana` Docker sta
 | **Neutrino-2 + v4-r128 s=0.20 + KV-Safe RAG** *(#2, scale rescue)* | 4.84 GB + 199.80 MB | **66.7%** (12/18) | **0.8298** *(+0.1115)* | **88.9%** | **100%** | **100%** | **100%** *(1.000)* | 33.3% *(0.549)* | **33.3%** *(0.832)* | 33.3% | 154.9s *(2.33×)* |
 | **Neutrino-2 + v5-r48 s=0.25 + KV-Safe RAG** *(#3, fastest)* | 4.84 GB + 74.95 MB | 61.1% (11/18) | 0.8179 | 83.3% | **100%** | **100%** | 66.7% *(0.872)* | 33.3% *(0.766)* | **33.3%** *(0.774)* | 33.3% | **116.1s** *(3.11×, 0 exc)* |
 | **Neutrino-2 + v3-fadapt s=0.50** *(RAG=off)* | 4.84 GB + 49.98 MB | **66.7%** (12/18) | 0.7933 | 83.3% | **100%** | **100%** | 66.7% *(0.667)* | **66.7%** *(0.765)* | **33.3%** *(0.832)* | 33.3% | 150.8s *(2.40×)* |
+| **Neutrino-2 + soup-svd64 (50/30/20)** *(RAG=off, W10)* | 4.84 GB + 99.92 MB | 55.6% (10/18) | 0.7550 | 77.8% | **100%** | 66.7% *(0.930)* | 66.7% *(0.667)* | 33.3% *(0.549)* | 0.0% *(0.629)* | **66.7%** *(0.756)* | 151.5s *(2.38×)* |
+| **Neutrino-2 + soup-svd64 (50/30/20) + KV-Safe RAG** *(W10)* | 4.84 GB + 99.92 MB | 50.0% (9/18) | 0.7416 | 83.3% | **100%** | **100%** | 66.7% *(0.923)* | 33.3% *(0.648)* | 0.0% *(0.629)* | 0.0% | 177.2s *(2.04×, 0 exc)* |
 | **Neutrino-2 + v2-fadapt s=0.25** *(RAG=off)* | 4.84 GB + 2.19 MB | 55.6% (10/18) | 0.7403 | 77.8% | **100%** | 33.3% | 66.7% *(0.872)* | **66.7%** *(0.765)* | 0.0% *(0.499)* | **66.7%** | 178.0s *(2.03×)* |
 | **Neutrino-2 + KV-Safe RAG** | 4.84 GB | 55.6% (10/18) | 0.7296 | 77.8% | **100%** | 66.7% | 66.7% *(0.872)* | 33.3% *(0.648)* | 0.0% *(0.267)* | **66.7%** | 143.7s *(2.51×)* |
 | **Neutrino-2 + v4-r128 s=0.50 + KV-Safe RAG** | 4.84 GB + 199.80 MB | 44.4% (8/18) | 0.7183 | 83.3% | **100%** | 33.3% | 33.3% *(0.538)* | 33.3% *(0.648)* | **33.3%** *(0.774)* | 33.3% | 147.7s *(2.45×)* |
@@ -27,9 +29,19 @@ Scored against real ARM64 Grafana/Prometheus/Loki/Tempo/`mcp-grafana` Docker sta
 
 Complete per-task breakdown in [reports/o11y_bench_v1_1_investigations_all11.md](reports/o11y_bench_v1_1_investigations_all11.md): **`Neutrino-2 + v3-fadapt s=0.50 + KV-Safe RAG`** (`4.84 GB + 49.98 MB`) lifted 11/11 `investigation` Pass@1 **`+9.1 pp`** (`36.4% [4/11] → 45.5% [5/11]`, Mean Reward `0.6823 → 0.6864`; **4 major wins** up to `+0.833`) vs. `KV-Safe RAG` alone (`36.4%`, `100%` det checks; cloud `O11y-1 Flash`: `90.9%` / `0.9820` official).
 
-### Waves 1–4, 6 & 8–9 — Local Deterministic Suite (24 Tasks, 79 Checks)
+### Waves 1–4, 6 & 8–10 — Local Deterministic Suite (24 Tasks, 79 Checks)
 
-24 text-only eval tasks across 6 categories (`promql`, `logql`, `traceql`, `dashboards`, `incident_rca`, `error_recovery`), **79 deterministic checks**, `k=1`, `max_steps=8`, `temperature=0.0`. Full Wave 1–9 analysis in [reports/comparison.md](reports/comparison.md).
+24 text-only eval tasks across 6 categories (`promql`, `logql`, `traceql`, `dashboards`, `incident_rca`, `error_recovery`), **79 deterministic checks**, `k=1`, `max_steps=8`, `temperature=0.0`. Full Wave 1–10 analysis in [reports/comparison.md](reports/comparison.md).
+
+### Wave 10 — `.fadapt` LoRA Weight Merging / Model Souping (`v3 + v4 + v5`, zero retraining)
+
+Merged via `fadapt_tool.py merge` (`concat`, QR-`svd`, and `ties-svd`; synced to **[ncwade/neutrino2-tools](https://github.com/ncwade/neutrino2-tools)** `aa3bff4`):
+
+| Run (24-task local) | Method & Rank | Size | Pass@1 | Checks | Err Rec | Avg Latency | tok/s |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| **W10: soup-svd64 (50/30/20)** | `svd`, `r=64` (`97.03%` energy) | **99.92 MB** | **79.2%** (19/24) | **91.1%** (72/79) | 90.9% (10/11) | 22.40s | **26.6** |
+| W10: soup-exact (50/30/20) | `concat`, `r=208` (exact) | 324.65 MB | **79.2%** (19/24) | 89.9% (71/79) | **100%** (9/9) | 32.67s | 17.4 |
+| W10: soup-ties64 (45/30/25) | `ties-svd`, `r=64`, `d=0.5` | **99.92 MB** | 75.0% (18/24) | 89.9% (71/79) | 88.9% (8/9) | **21.40s** | 26.5 |
 
 ### Wave 9 — `v4-r128` Low-Scale Sweep & Regularized `v5-r48` (`74.95 MB`, `AdamW(wd=0.05)`, 0% procedural)
 

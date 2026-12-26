@@ -1,0 +1,164 @@
+{
+  "benchmark": "grafana/o11y-bench v1.1 \u2014 ALL 11/11 investigation tasks apples-to-apples",
+  "summary": {
+    "o11y_1_flash_official_claude_haiku_5_5": {
+      "trials": 33,
+      "pass_at_1": 0.9091,
+      "pass_pow_3": 0.9091,
+      "mean_reward": 0.982
+    },
+    "o11y_1_flash_local_judge": {
+      "trials": 33,
+      "pass_at_1": 1.0,
+      "pass_pow_3": 1.0,
+      "mean_reward": 1.0,
+      "det_checks_only": 1.0
+    },
+    "neutrino2_v3_fadapt_s050_rag": {
+      "trials": 11,
+      "pass_at_1": 0.4545,
+      "mean_reward": 0.6864,
+      "det_checks_only": 0.0
+    },
+    "neutrino2_kv_rag_no_adapter": {
+      "trials": 11,
+      "pass_at_1": 0.3636,
+      "mean_reward": 0.6823,
+      "det_checks_only": 0.18181818181818182
+    }
+  },
+  "per_task": [
+    {
+      "task": "cache-incident-blast-radius",
+      "o11y1_official_pass": "3/3",
+      "o11y1_official_reward": 1.0,
+      "o11y1_local_pass": "3/3",
+      "o11y1_local_reward": 1.0,
+      "rag_only_passed": true,
+      "rag_only_reward": 1.0,
+      "v3_rag_passed": true,
+      "v3_rag_reward": 1.0,
+      "delta_reward_v3_minus_rag": 0.0
+    },
+    {
+      "task": "cache-refresh-lag-handoff",
+      "o11y1_official_pass": "3/3",
+      "o11y1_official_reward": 1.0,
+      "o11y1_local_pass": "3/3",
+      "o11y1_local_reward": 1.0,
+      "rag_only_passed": false,
+      "rag_only_reward": 0.65,
+      "v3_rag_passed": true,
+      "v3_rag_reward": 1.0,
+      "delta_reward_v3_minus_rag": 0.35
+    },
+    {
+      "task": "cache-rollout-trigger-check",
+      "o11y1_official_pass": "3/3",
+      "o11y1_official_reward": 1.0,
+      "o11y1_local_pass": "3/3",
+      "o11y1_local_reward": 1.0,
+      "rag_only_passed": false,
+      "rag_only_reward": 0.2941,
+      "v3_rag_passed": false,
+      "v3_rag_reward": 0.6471,
+      "delta_reward_v3_minus_rag": 0.3529
+    },
+    {
+      "task": "dependency-outage-false-lead",
+      "o11y1_official_pass": "3/3",
+      "o11y1_official_reward": 1.0,
+      "o11y1_local_pass": "3/3",
+      "o11y1_local_reward": 1.0,
+      "rag_only_passed": true,
+      "rag_only_reward": 1.0,
+      "v3_rag_passed": true,
+      "v3_rag_reward": 1.0,
+      "delta_reward_v3_minus_rag": 0.0
+    },
+    {
+      "task": "deployment-blast-radius-check",
+      "o11y1_official_pass": "3/3",
+      "o11y1_official_reward": 1.0,
+      "o11y1_local_pass": "3/3",
+      "o11y1_local_reward": 1.0,
+      "rag_only_passed": false,
+      "rag_only_reward": 0.1667,
+      "v3_rag_passed": true,
+      "v3_rag_reward": 1.0,
+      "delta_reward_v3_minus_rag": 0.8333
+    },
+    {
+      "task": "incident-triage",
+      "o11y1_official_pass": "0/3",
+      "o11y1_official_reward": 0.8016,
+      "o11y1_local_pass": "3/3",
+      "o11y1_local_reward": 1.0,
+      "rag_only_passed": true,
+      "rag_only_reward": 1.0,
+      "v3_rag_passed": false,
+      "v3_rag_reward": 0.7143,
+      "delta_reward_v3_minus_rag": -0.2857
+    },
+    {
+      "task": "payment-error-blast-radius",
+      "o11y1_official_pass": "3/3",
+      "o11y1_official_reward": 1.0,
+      "o11y1_local_pass": "3/3",
+      "o11y1_local_reward": 1.0,
+      "rag_only_passed": true,
+      "rag_only_reward": 1.0,
+      "v3_rag_passed": false,
+      "v3_rag_reward": 0.3889,
+      "delta_reward_v3_minus_rag": -0.6111
+    },
+    {
+      "task": "payments-path-root-cause",
+      "o11y1_official_pass": "3/3",
+      "o11y1_official_reward": 1.0,
+      "o11y1_local_pass": "3/3",
+      "o11y1_local_reward": 1.0,
+      "rag_only_passed": false,
+      "rag_only_reward": 0.7222,
+      "v3_rag_passed": false,
+      "v3_rag_reward": 0.5,
+      "delta_reward_v3_minus_rag": -0.2222
+    },
+    {
+      "task": "retry-backlog-incident",
+      "o11y1_official_pass": "3/3",
+      "o11y1_official_reward": 1.0,
+      "o11y1_local_pass": "3/3",
+      "o11y1_local_reward": 1.0,
+      "rag_only_passed": false,
+      "rag_only_reward": 0.45,
+      "v3_rag_passed": false,
+      "v3_rag_reward": 0.3,
+      "delta_reward_v3_minus_rag": -0.15
+    },
+    {
+      "task": "service-degradation-rca",
+      "o11y1_official_pass": "3/3",
+      "o11y1_official_reward": 1.0,
+      "o11y1_local_pass": "3/3",
+      "o11y1_local_reward": 1.0,
+      "rag_only_passed": false,
+      "rag_only_reward": 0.5,
+      "v3_rag_passed": true,
+      "v3_rag_reward": 1.0,
+      "delta_reward_v3_minus_rag": 0.5
+    },
+    {
+      "task": "slow-path-hotspot-correlation",
+      "o11y1_official_pass": "3/3",
+      "o11y1_official_reward": 1.0,
+      "o11y1_local_pass": "3/3",
+      "o11y1_local_reward": 1.0,
+      "rag_only_passed": false,
+      "rag_only_reward": 0.7222,
+      "v3_rag_passed": false,
+      "v3_rag_reward": 0.0,
+      "delta_reward_v3_minus_rag": -0.7222
+    }
+  ]
+}

@@ -60,3 +60,11 @@ All live runs executed on **Apple M3 Pro, 36 GB unified RAM, macOS 27.2.1** agai
 - `loki_query`: `find-slow-requests`, `logql-cache-refresh-peak-lag`, `logql-deployment-rollout-events`
 - `prometheus_query`: `check-service-health`, `promql-burn-rate-assessment`, `promql-cache-lag-vs-user-latency`
 - `tempo_query`: `find-slow-traces`, `list-services-traces`, `trace-error-analysis`
+
+## Wave 7 — Full 11/11 `investigation` Ablation
+
+See [o11y_bench_v1_1_investigations_all11.md](o11y_bench_v1_1_investigations_all11.md) for the complete per-task table across all 11 `investigation` tasks:
+
+- **`O11y-1 Flash`** (cloud, 33t): official Haiku 5.5 **`90.9%` Pass@1 / `0.9820` reward** *(local judge: `100.0%` / `1.0000`)*
+- **`Neutrino-2 + v3-fadapt s=0.50 + KV-Safe RAG`** (4.84 GB + 49.98 MB, 11/11): **`45.5%` Pass@1 (5/11), `0.6864` Mean Reward**, `81.8%` Det Checks *(+`0.833` on `deployment-blast-radius-check`, +`0.500` on `service-degradation-rca`, +`0.353` on `cache-rollout-trigger-check`, +`0.350` on `cache-refresh-lag-handoff`; 1 `NonZeroAgentExitCodeError` on `slow-path-hotspot-correlation` = `0.000`)*
+- **`Neutrino-2 + KV-Safe RAG`** (4.84 GB, no adapter, 11/11): `36.4%` Pass@1 (4/11), `0.6823` Mean Reward, **`100.0%` Det Checks (11/11)**

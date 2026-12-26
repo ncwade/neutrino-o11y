@@ -18,6 +18,10 @@ Scored against real ARM64 Grafana/Prometheus/Loki/Tempo/`mcp-grafana` Docker sta
 | **Neutrino-2 + v2-fadapt s=0.25** *(RAG=off)* | 4.84 GB + 2.19 MB | 55.6% (10/18) | 0.7403 | 77.8% | **100%** | 33.3% | **66.7%** *(0.872)* | **66.7%** *(0.765)* | 0.0% *(0.499)* | **66.7%** | 178.0s *(2.03×)* |
 | **Neutrino-2 + KV-Safe RAG** | 4.84 GB | 55.6% (10/18) | 0.7296 | 77.8% | **100%** | 66.7% | **66.7%** *(0.872)* | 33.3% *(0.648)* | 0.0% *(0.267)* | **66.7%** | 143.7s *(2.51×)* |
 
+### Wave 7 — Full 11/11 Live `investigation` (RCA) Ablation
+
+Complete per-task breakdown in [reports/o11y_bench_v1_1_investigations_all11.md](reports/o11y_bench_v1_1_investigations_all11.md): **`Neutrino-2 + v3-fadapt s=0.50 + KV-Safe RAG`** (`4.84 GB + 49.98 MB`) lifted 11/11 `investigation` Pass@1 **`+9.1 pp`** (`36.4% [4/11] → 45.5% [5/11]`, Mean Reward `0.6823 → 0.6864`; **4 major wins** up to `+0.833`) vs. `KV-Safe RAG` alone (`36.4%`, `100%` det checks; cloud `O11y-1 Flash`: `90.9%` / `0.9820` official).
+
 ### Waves 1–4 & 6 — Local Deterministic Suite (24 Tasks, 79 Checks)
 
 24 text-only eval tasks across 6 categories (`promql`, `logql`, `traceql`, `dashboards`, `incident_rca`, `error_recovery`), **79 deterministic checks**, `k=1`, `max_steps=8`, `temperature=0.0`. Full Wave 1–6 analysis in [reports/comparison.md](reports/comparison.md).

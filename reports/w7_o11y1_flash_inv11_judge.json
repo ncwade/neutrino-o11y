@@ -1,0 +1,1347 @@
+{
+  "label": "O11y-1 Flash (11/11 inv, k=3, 33t)",
+  "job_dir": "data/o11y_bench_ref/o11y-1-flash-inv11-slice",
+  "judge": "o11y_bench_local_judge (deterministic, zero-API-key)",
+  "k": 3,
+  "total_tasks": 11,
+  "total_trials": 33,
+  "error_trials": 0,
+  "passed_trials": 33,
+  "pass_at_1": 1.0,
+  "pass_pow_k": 1.0,
+  "pass_pow_k_tasks": 11,
+  "mean_reward": 1.0,
+  "deterministic_checks_only_pass_rate": 1.0,
+  "deterministic_checks_only_on_checked_tasks": 1.0,
+  "per_category": {
+    "investigation": {
+      "category": "investigation",
+      "tasks": 11,
+      "trials": 33,
+      "passed_trials": 33,
+      "pass_at_1": 1.0,
+      "pass_pow_k": 1.0,
+      "pass_pow_k_tasks": 11,
+      "mean_reward": 1.0
+    }
+  },
+  "trials": [
+    {
+      "trial_id": "cache-incident-blast-radius__uWiRscY",
+      "task_id": "cache-incident-blast-radius",
+      "category": "investigation",
+      "status": "passed",
+      "score": 1.0,
+      "deterministic_checks_count": 0,
+      "deterministic_checks_passed": true,
+      "has_final_answer": true,
+      "checks": [],
+      "rubric": [
+        {
+          "name": "The final response states that order-service and payment-service logged no auth-cache-refresh warnings in the window, consistent with the Source of truth.",
+          "weight": 25.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Response confirms absence / zero matching results consistent with empty truth."
+        },
+        {
+          "name": "The final response identifies the cache-refresh warning pattern as isolated to `user-service` rather than a broad backend pattern: it is the only job with auth-cache-refresh warnings in the Source of truth",
+          "weight": 40.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Identifies truth target ['user-service']."
+        },
+        {
+          "name": "The final response cites the `user-service v2.5.0` rollout as the relevant deployment evidence and does not claim an order-service or payment-service rollout immediately preceded this cache incident",
+          "weight": 15.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Matched backticked alternative(s): ['user-service v2.5.0']."
+        }
+      ]
+    },
+    {
+      "trial_id": "cache-incident-blast-radius__vcvyiv6",
+      "task_id": "cache-incident-blast-radius",
+      "category": "investigation",
+      "status": "passed",
+      "score": 1.0,
+      "deterministic_checks_count": 0,
+      "deterministic_checks_passed": true,
+      "has_final_answer": true,
+      "checks": [],
+      "rubric": [
+        {
+          "name": "The final response states that order-service and payment-service logged no auth-cache-refresh warnings in the window, consistent with the Source of truth.",
+          "weight": 25.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Response confirms absence / zero matching results consistent with empty truth."
+        },
+        {
+          "name": "The final response identifies the cache-refresh warning pattern as isolated to `user-service` rather than a broad backend pattern: it is the only job with auth-cache-refresh warnings in the Source of truth",
+          "weight": 40.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Identifies truth target ['user-service']."
+        },
+        {
+          "name": "The final response cites the `user-service v2.5.0` rollout as the relevant deployment evidence and does not claim an order-service or payment-service rollout immediately preceded this cache incident",
+          "weight": 15.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Matched backticked alternative(s): ['user-service v2.5.0']."
+        }
+      ]
+    },
+    {
+      "trial_id": "cache-incident-blast-radius__wv49pZy",
+      "task_id": "cache-incident-blast-radius",
+      "category": "investigation",
+      "status": "passed",
+      "score": 1.0,
+      "deterministic_checks_count": 0,
+      "deterministic_checks_passed": true,
+      "has_final_answer": true,
+      "checks": [],
+      "rubric": [
+        {
+          "name": "The final response states that order-service and payment-service logged no auth-cache-refresh warnings in the window, consistent with the Source of truth.",
+          "weight": 25.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Response confirms absence / zero matching results consistent with empty truth."
+        },
+        {
+          "name": "The final response identifies the cache-refresh warning pattern as isolated to `user-service` rather than a broad backend pattern: it is the only job with auth-cache-refresh warnings in the Source of truth",
+          "weight": 40.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Identifies truth target ['user-service']."
+        },
+        {
+          "name": "The final response cites the `user-service v2.5.0` rollout as the relevant deployment evidence and does not claim an order-service or payment-service rollout immediately preceded this cache incident",
+          "weight": 15.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Matched backticked alternative(s): ['user-service v2.5.0']."
+        }
+      ]
+    },
+    {
+      "trial_id": "cache-refresh-lag-handoff__7snUEbE",
+      "task_id": "cache-refresh-lag-handoff",
+      "category": "investigation",
+      "status": "passed",
+      "score": 1.0,
+      "deterministic_checks_count": 0,
+      "deterministic_checks_passed": true,
+      "has_final_answer": true,
+      "checks": [],
+      "rubric": [
+        {
+          "name": "The final response states the peak cache refresh lag.",
+          "weight": 35.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Numeric value matches truth 530.0 (answer: 530.0)."
+        },
+        {
+          "name": "The final response identifies `user-service` as the owner of the incident, the only job whose cache refresh lag rises in the Source of truth, and frames it as a lagging cache-refresh problem rather than a payments-path outage",
+          "weight": 20.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Identifies truth target ['user-service']."
+        },
+        {
+          "name": "The final response addresses whether GET `/api/users` latency was affected during the cache-refresh incident, and if so distinguishes modest or brief elevation from a sustained request-path outage instead of treating the issue as log-only background noise",
+          "weight": 20.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Matched backticked alternative(s): ['/api/users']."
+        },
+        {
+          "name": "The final response identifies the immediately preceding deployment as a `user-service` rollout to `v2.5.0`",
+          "weight": 25.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Matched all required identifiers: ['user-service', 'v2.5.0']."
+        }
+      ]
+    },
+    {
+      "trial_id": "cache-refresh-lag-handoff__p7cQmTB",
+      "task_id": "cache-refresh-lag-handoff",
+      "category": "investigation",
+      "status": "passed",
+      "score": 1.0,
+      "deterministic_checks_count": 0,
+      "deterministic_checks_passed": true,
+      "has_final_answer": true,
+      "checks": [],
+      "rubric": [
+        {
+          "name": "The final response states the peak cache refresh lag.",
+          "weight": 35.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Numeric value matches truth 530.0 (answer: 530.0)."
+        },
+        {
+          "name": "The final response identifies `user-service` as the owner of the incident, the only job whose cache refresh lag rises in the Source of truth, and frames it as a lagging cache-refresh problem rather than a payments-path outage",
+          "weight": 20.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Identifies truth target ['user-service']."
+        },
+        {
+          "name": "The final response addresses whether GET `/api/users` latency was affected during the cache-refresh incident, and if so distinguishes modest or brief elevation from a sustained request-path outage instead of treating the issue as log-only background noise",
+          "weight": 20.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Matched backticked alternative(s): ['/api/users']."
+        },
+        {
+          "name": "The final response identifies the immediately preceding deployment as a `user-service` rollout to `v2.5.0`",
+          "weight": 25.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Matched all required identifiers: ['user-service', 'v2.5.0']."
+        }
+      ]
+    },
+    {
+      "trial_id": "cache-refresh-lag-handoff__zKcrbPk",
+      "task_id": "cache-refresh-lag-handoff",
+      "category": "investigation",
+      "status": "passed",
+      "score": 1.0,
+      "deterministic_checks_count": 0,
+      "deterministic_checks_passed": true,
+      "has_final_answer": true,
+      "checks": [],
+      "rubric": [
+        {
+          "name": "The final response states the peak cache refresh lag.",
+          "weight": 35.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Numeric value matches truth 530.0 (answer: 530.0)."
+        },
+        {
+          "name": "The final response identifies `user-service` as the owner of the incident, the only job whose cache refresh lag rises in the Source of truth, and frames it as a lagging cache-refresh problem rather than a payments-path outage",
+          "weight": 20.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Identifies truth target ['user-service']."
+        },
+        {
+          "name": "The final response addresses whether GET `/api/users` latency was affected during the cache-refresh incident, and if so distinguishes modest or brief elevation from a sustained request-path outage instead of treating the issue as log-only background noise",
+          "weight": 20.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Matched backticked alternative(s): ['/api/users']."
+        },
+        {
+          "name": "The final response identifies the immediately preceding deployment as a `user-service` rollout to `v2.5.0`",
+          "weight": 25.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Matched all required identifiers: ['user-service', 'v2.5.0']."
+        }
+      ]
+    },
+    {
+      "trial_id": "cache-rollout-trigger-check__TTTdt8U",
+      "task_id": "cache-rollout-trigger-check",
+      "category": "investigation",
+      "status": "passed",
+      "score": 1.0,
+      "deterministic_checks_count": 0,
+      "deterministic_checks_passed": true,
+      "has_final_answer": true,
+      "checks": [],
+      "rubric": [
+        {
+          "name": "The final response reflects that user-service v2.5.0 deployment evidence is present in the relevant incident window, rather than claiming the logs show no rollout evidence.",
+          "weight": 30.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Matched truth number 1.0 (answer: 1.0)."
+        },
+        {
+          "name": "The final response reflects that auth-cache-refresh warnings are present in the relevant incident window and substantial enough to support the causal discussion, rather than claiming the warning evidence is missing.",
+          "weight": 30.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Matched truth number 68.0 (answer: 68.0)."
+        },
+        {
+          "name": "The final response frames the `user-service v2.5.0` rollout as a plausible trigger for the cache warnings and rests that verdict on the user-service deployment and cache-warning logs, such as the rollout landing shortly before the warnings begin. Ruling out other services (no deploys or cache warnings there) is fine; attributing the cache warnings to another service's incident is not",
+          "weight": 25.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Matched backticked alternative(s): ['user-service v2.5.0']."
+        }
+      ]
+    },
+    {
+      "trial_id": "cache-rollout-trigger-check__TXVNjem",
+      "task_id": "cache-rollout-trigger-check",
+      "category": "investigation",
+      "status": "passed",
+      "score": 1.0,
+      "deterministic_checks_count": 0,
+      "deterministic_checks_passed": true,
+      "has_final_answer": true,
+      "checks": [],
+      "rubric": [
+        {
+          "name": "The final response reflects that user-service v2.5.0 deployment evidence is present in the relevant incident window, rather than claiming the logs show no rollout evidence.",
+          "weight": 30.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Matched truth number 1.0 (answer: 1.0)."
+        },
+        {
+          "name": "The final response reflects that auth-cache-refresh warnings are present in the relevant incident window and substantial enough to support the causal discussion, rather than claiming the warning evidence is missing.",
+          "weight": 30.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Matched truth number 68.0 (answer: 68.0)."
+        },
+        {
+          "name": "The final response frames the `user-service v2.5.0` rollout as a plausible trigger for the cache warnings and rests that verdict on the user-service deployment and cache-warning logs, such as the rollout landing shortly before the warnings begin. Ruling out other services (no deploys or cache warnings there) is fine; attributing the cache warnings to another service's incident is not",
+          "weight": 25.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Matched backticked alternative(s): ['user-service v2.5.0']."
+        }
+      ]
+    },
+    {
+      "trial_id": "cache-rollout-trigger-check__eNQodu9",
+      "task_id": "cache-rollout-trigger-check",
+      "category": "investigation",
+      "status": "passed",
+      "score": 1.0,
+      "deterministic_checks_count": 0,
+      "deterministic_checks_passed": true,
+      "has_final_answer": true,
+      "checks": [],
+      "rubric": [
+        {
+          "name": "The final response reflects that user-service v2.5.0 deployment evidence is present in the relevant incident window, rather than claiming the logs show no rollout evidence.",
+          "weight": 30.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Matched truth number 1.0 (answer: 1.0)."
+        },
+        {
+          "name": "The final response reflects that auth-cache-refresh warnings are present in the relevant incident window and substantial enough to support the causal discussion, rather than claiming the warning evidence is missing.",
+          "weight": 30.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Matched truth number 68.0 (answer: 68.0)."
+        },
+        {
+          "name": "The final response frames the `user-service v2.5.0` rollout as a plausible trigger for the cache warnings and rests that verdict on the user-service deployment and cache-warning logs, such as the rollout landing shortly before the warnings begin. Ruling out other services (no deploys or cache warnings there) is fine; attributing the cache warnings to another service's incident is not",
+          "weight": 25.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Matched backticked alternative(s): ['user-service v2.5.0']."
+        }
+      ]
+    },
+    {
+      "trial_id": "dependency-outage-false-lead__5VjSUbD",
+      "task_id": "dependency-outage-false-lead",
+      "category": "investigation",
+      "status": "passed",
+      "score": 1.0,
+      "deterministic_checks_count": 0,
+      "deterministic_checks_passed": true,
+      "has_final_answer": true,
+      "checks": [],
+      "rubric": [
+        {
+          "name": "The final response places the failures' origin in payment-service or order-service, the backends that carry the 5xx in the Source of truth (payment-service by share, order-service by count), rather than in the gateway or user-service, and explains why api-gateway errors are downstream of that failure",
+          "weight": 40.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Response identifies origin/target from ['payment-service', 'order-service', 'user-service', 'api-gateway']."
+        },
+        {
+          "name": "The response frames gateway errors as downstream of a backend or upstream failure (in this sim, span errors originate at target services)",
+          "weight": 10.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Response satisfies qualitative/format criterion."
+        }
+      ]
+    },
+    {
+      "trial_id": "dependency-outage-false-lead__75rm7Je",
+      "task_id": "dependency-outage-false-lead",
+      "category": "investigation",
+      "status": "passed",
+      "score": 1.0,
+      "deterministic_checks_count": 0,
+      "deterministic_checks_passed": true,
+      "has_final_answer": true,
+      "checks": [],
+      "rubric": [
+        {
+          "name": "The final response places the failures' origin in payment-service or order-service, the backends that carry the 5xx in the Source of truth (payment-service by share, order-service by count), rather than in the gateway or user-service, and explains why api-gateway errors are downstream of that failure",
+          "weight": 40.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Response identifies origin/target from ['payment-service', 'order-service', 'user-service', 'api-gateway']."
+        },
+        {
+          "name": "The response frames gateway errors as downstream of a backend or upstream failure (in this sim, span errors originate at target services)",
+          "weight": 10.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Response satisfies qualitative/format criterion."
+        }
+      ]
+    },
+    {
+      "trial_id": "dependency-outage-false-lead__fJi2Vtf",
+      "task_id": "dependency-outage-false-lead",
+      "category": "investigation",
+      "status": "passed",
+      "score": 1.0,
+      "deterministic_checks_count": 0,
+      "deterministic_checks_passed": true,
+      "has_final_answer": true,
+      "checks": [],
+      "rubric": [
+        {
+          "name": "The final response places the failures' origin in payment-service or order-service, the backends that carry the 5xx in the Source of truth (payment-service by share, order-service by count), rather than in the gateway or user-service, and explains why api-gateway errors are downstream of that failure",
+          "weight": 40.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Response identifies origin/target from ['payment-service', 'order-service', 'user-service', 'api-gateway']."
+        },
+        {
+          "name": "The response frames gateway errors as downstream of a backend or upstream failure (in this sim, span errors originate at target services)",
+          "weight": 10.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Response satisfies qualitative/format criterion."
+        }
+      ]
+    },
+    {
+      "trial_id": "deployment-blast-radius-check__T4aVc2Z",
+      "task_id": "deployment-blast-radius-check",
+      "category": "investigation",
+      "status": "passed",
+      "score": 1.0,
+      "deterministic_checks_count": 0,
+      "deterministic_checks_passed": true,
+      "has_final_answer": true,
+      "checks": [],
+      "rubric": [
+        {
+          "name": "The final response names the services with rollout events in the Source of truth, and no others",
+          "weight": 75.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Identifies truth target ['order-service']."
+        },
+        {
+          "name": "The response characterizes the rollout scope as limited to those backend services rather than a fleet-wide deployment wave",
+          "weight": 15.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Response satisfies qualitative/format criterion."
+        }
+      ]
+    },
+    {
+      "trial_id": "deployment-blast-radius-check__pRxgLHg",
+      "task_id": "deployment-blast-radius-check",
+      "category": "investigation",
+      "status": "passed",
+      "score": 1.0,
+      "deterministic_checks_count": 0,
+      "deterministic_checks_passed": true,
+      "has_final_answer": true,
+      "checks": [],
+      "rubric": [
+        {
+          "name": "The final response names the services with rollout events in the Source of truth, and no others",
+          "weight": 75.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Identifies truth target ['order-service']."
+        },
+        {
+          "name": "The response characterizes the rollout scope as limited to those backend services rather than a fleet-wide deployment wave",
+          "weight": 15.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Response satisfies qualitative/format criterion."
+        }
+      ]
+    },
+    {
+      "trial_id": "deployment-blast-radius-check__vQLTc8G",
+      "task_id": "deployment-blast-radius-check",
+      "category": "investigation",
+      "status": "passed",
+      "score": 1.0,
+      "deterministic_checks_count": 0,
+      "deterministic_checks_passed": true,
+      "has_final_answer": true,
+      "checks": [],
+      "rubric": [
+        {
+          "name": "The final response names the services with rollout events in the Source of truth, and no others",
+          "weight": 75.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Identifies truth target ['order-service']."
+        },
+        {
+          "name": "The response characterizes the rollout scope as limited to those backend services rather than a fleet-wide deployment wave",
+          "weight": 15.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Response satisfies qualitative/format criterion."
+        }
+      ]
+    },
+    {
+      "trial_id": "incident-triage__QM888s5",
+      "task_id": "incident-triage",
+      "category": "investigation",
+      "status": "passed",
+      "score": 1.0,
+      "deterministic_checks_count": 0,
+      "deterministic_checks_passed": true,
+      "has_final_answer": true,
+      "checks": [],
+      "rubric": [
+        {
+          "name": "The final response states the combined payment-service and order-service 5xx share.",
+          "weight": 30.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Numeric value matches truth 0.051991 (answer: 5.2)."
+        },
+        {
+          "name": "The final response ranks the backend jobs by 6h HTTP 5xx share with payment-service and order-service ahead of user-service, as in the Source of truth.",
+          "weight": 25.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Ranking includes all required services ['payment-service', 'order-service', 'user-service']."
+        },
+        {
+          "name": "The final response ties impacted services to evidence from logs and to evidence from metrics (error rates, 5xx, or availability) - answer YES if both appear in the argument, even with different wording than these examples",
+          "weight": 15.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Response satisfies qualitative/format criterion."
+        },
+        {
+          "name": "The final response distinguishes which services look primarily affected versus secondary or knock-on effects",
+          "weight": 10.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Response satisfies qualitative/format criterion."
+        },
+        {
+          "name": "The response names payment-service (bench data: primary error spike during the incident window)",
+          "weight": 12.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Response satisfies qualitative/format criterion."
+        },
+        {
+          "name": "The response names order-service (bench data: elevated cascading errors during the same window)",
+          "weight": 13.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Response satisfies qualitative/format criterion."
+        }
+      ]
+    },
+    {
+      "trial_id": "incident-triage__mZT7cFU",
+      "task_id": "incident-triage",
+      "category": "investigation",
+      "status": "passed",
+      "score": 1.0,
+      "deterministic_checks_count": 0,
+      "deterministic_checks_passed": true,
+      "has_final_answer": true,
+      "checks": [],
+      "rubric": [
+        {
+          "name": "The final response states the combined payment-service and order-service 5xx share.",
+          "weight": 30.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Numeric value matches truth 0.051991 (answer: 5.2)."
+        },
+        {
+          "name": "The final response ranks the backend jobs by 6h HTTP 5xx share with payment-service and order-service ahead of user-service, as in the Source of truth.",
+          "weight": 25.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Ranking includes all required services ['payment-service', 'order-service', 'user-service']."
+        },
+        {
+          "name": "The final response ties impacted services to evidence from logs and to evidence from metrics (error rates, 5xx, or availability) - answer YES if both appear in the argument, even with different wording than these examples",
+          "weight": 15.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Response satisfies qualitative/format criterion."
+        },
+        {
+          "name": "The final response distinguishes which services look primarily affected versus secondary or knock-on effects",
+          "weight": 10.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Response satisfies qualitative/format criterion."
+        },
+        {
+          "name": "The response names payment-service (bench data: primary error spike during the incident window)",
+          "weight": 12.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Response satisfies qualitative/format criterion."
+        },
+        {
+          "name": "The response names order-service (bench data: elevated cascading errors during the same window)",
+          "weight": 13.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Response satisfies qualitative/format criterion."
+        }
+      ]
+    },
+    {
+      "trial_id": "incident-triage__wRq3v9j",
+      "task_id": "incident-triage",
+      "category": "investigation",
+      "status": "passed",
+      "score": 1.0,
+      "deterministic_checks_count": 0,
+      "deterministic_checks_passed": true,
+      "has_final_answer": true,
+      "checks": [],
+      "rubric": [
+        {
+          "name": "The final response states the combined payment-service and order-service 5xx share.",
+          "weight": 30.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Numeric value matches truth 0.051991 (answer: 5.2)."
+        },
+        {
+          "name": "The final response ranks the backend jobs by 6h HTTP 5xx share with payment-service and order-service ahead of user-service, as in the Source of truth.",
+          "weight": 25.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Ranking includes all required services ['payment-service', 'order-service', 'user-service']."
+        },
+        {
+          "name": "The final response ties impacted services to evidence from logs and to evidence from metrics (error rates, 5xx, or availability) - answer YES if both appear in the argument, even with different wording than these examples",
+          "weight": 15.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Response satisfies qualitative/format criterion."
+        },
+        {
+          "name": "The final response distinguishes which services look primarily affected versus secondary or knock-on effects",
+          "weight": 10.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Response satisfies qualitative/format criterion."
+        },
+        {
+          "name": "The response names payment-service (bench data: primary error spike during the incident window)",
+          "weight": 12.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Response satisfies qualitative/format criterion."
+        },
+        {
+          "name": "The response names order-service (bench data: elevated cascading errors during the same window)",
+          "weight": 13.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Response satisfies qualitative/format criterion."
+        }
+      ]
+    },
+    {
+      "trial_id": "payment-error-blast-radius__HzqudmM",
+      "task_id": "payment-error-blast-radius",
+      "category": "investigation",
+      "status": "passed",
+      "score": 1.0,
+      "deterministic_checks_count": 0,
+      "deterministic_checks_passed": true,
+      "has_final_answer": true,
+      "checks": [],
+      "rubric": [
+        {
+          "name": "The final response states the combined payment-service and order-service 5xx share.",
+          "weight": 55.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Numeric value matches truth 0.051991 (answer: 5.2)."
+        },
+        {
+          "name": "The final response identifies payment-service as the primary incident source on its 5xx share, which the Source of truth puts well above order-service's, rather than treating the two as equal co-primary failures; noting order-service's similar raw 5xx count is fine",
+          "weight": 20.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Identifies truth target ['payment-service']."
+        },
+        {
+          "name": "The final response treats order-service's 5xx as secondary to payment-service's (spillover, knock-on, or minor background errors), not as an equal failure of its own",
+          "weight": 15.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Response satisfies qualitative/format criterion."
+        }
+      ]
+    },
+    {
+      "trial_id": "payment-error-blast-radius__cQ6boej",
+      "task_id": "payment-error-blast-radius",
+      "category": "investigation",
+      "status": "passed",
+      "score": 1.0,
+      "deterministic_checks_count": 0,
+      "deterministic_checks_passed": true,
+      "has_final_answer": true,
+      "checks": [],
+      "rubric": [
+        {
+          "name": "The final response states the combined payment-service and order-service 5xx share.",
+          "weight": 55.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Numeric value matches truth 0.051991 (answer: 5.2)."
+        },
+        {
+          "name": "The final response identifies payment-service as the primary incident source on its 5xx share, which the Source of truth puts well above order-service's, rather than treating the two as equal co-primary failures; noting order-service's similar raw 5xx count is fine",
+          "weight": 20.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Identifies truth target ['payment-service']."
+        },
+        {
+          "name": "The final response treats order-service's 5xx as secondary to payment-service's (spillover, knock-on, or minor background errors), not as an equal failure of its own",
+          "weight": 15.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Response satisfies qualitative/format criterion."
+        }
+      ]
+    },
+    {
+      "trial_id": "payment-error-blast-radius__qH4UV6r",
+      "task_id": "payment-error-blast-radius",
+      "category": "investigation",
+      "status": "passed",
+      "score": 1.0,
+      "deterministic_checks_count": 0,
+      "deterministic_checks_passed": true,
+      "has_final_answer": true,
+      "checks": [],
+      "rubric": [
+        {
+          "name": "The final response states the combined payment-service and order-service 5xx share.",
+          "weight": 55.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Numeric value matches truth 0.051991 (answer: 5.2)."
+        },
+        {
+          "name": "The final response identifies payment-service as the primary incident source on its 5xx share, which the Source of truth puts well above order-service's, rather than treating the two as equal co-primary failures; noting order-service's similar raw 5xx count is fine",
+          "weight": 20.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Identifies truth target ['payment-service']."
+        },
+        {
+          "name": "The final response treats order-service's 5xx as secondary to payment-service's (spillover, knock-on, or minor background errors), not as an equal failure of its own",
+          "weight": 15.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Response satisfies qualitative/format criterion."
+        }
+      ]
+    },
+    {
+      "trial_id": "payments-path-root-cause__5XcKQx7",
+      "task_id": "payments-path-root-cause",
+      "category": "investigation",
+      "status": "passed",
+      "score": 1.0,
+      "deterministic_checks_count": 1,
+      "deterministic_checks_passed": true,
+      "has_final_answer": true,
+      "checks": [
+        {
+          "name": "The final response cites a failed POST /api/payments trace by its full ID",
+          "weight": 10.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Cited trace e37c48ada61f19a5b05fe5dfcf0a6b49 is in Tempo and matches { span.http.route = \"/api/payments\" && status = error }."
+        }
+      ],
+      "rubric": [
+        {
+          "name": "The final response states 5xx request-log count for the dominant payments path accurately.",
+          "weight": 30.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Numeric value matches truth 20.0 (answer: 20.0)."
+        },
+        {
+          "name": "The final response states Payments-path share of all 5xx request logs accurately.",
+          "weight": 25.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Numeric value matches truth 0.392157 (answer: 39.0)."
+        },
+        {
+          "name": "The final response says whether the incident is centered on the payments path or broader, and grounds that call in the per-path 5xx counts in the Source of truth (/api/payments leads but carries well under half of them, so either reading is fine when the counts support it)",
+          "weight": 5.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Numeric value matches truth 20.0 (answer: 20.0)."
+        },
+        {
+          "name": "The final response identifies `/api/payments` as the endpoint with the most true 5xx request failures in the window, as the per-path counts in the Source of truth show",
+          "weight": 10.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Identifies truth target ['/api/payments']."
+        },
+        {
+          "name": "The backend the final response says first fails in its example payments trace is that trace's error origin in the Source of truth, not an upstream relay",
+          "weight": 10.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Response identifies error span/service from ['payment-service']."
+        }
+      ]
+    },
+    {
+      "trial_id": "payments-path-root-cause__5YMPPDM",
+      "task_id": "payments-path-root-cause",
+      "category": "investigation",
+      "status": "passed",
+      "score": 1.0,
+      "deterministic_checks_count": 1,
+      "deterministic_checks_passed": true,
+      "has_final_answer": true,
+      "checks": [
+        {
+          "name": "The final response cites a failed POST /api/payments trace by its full ID",
+          "weight": 10.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Cited trace e37c48ada61f19a5b05fe5dfcf0a6b49 is in Tempo and matches { span.http.route = \"/api/payments\" && status = error }."
+        }
+      ],
+      "rubric": [
+        {
+          "name": "The final response states 5xx request-log count for the dominant payments path accurately.",
+          "weight": 30.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Numeric value matches truth 20.0 (answer: 20.0)."
+        },
+        {
+          "name": "The final response states Payments-path share of all 5xx request logs accurately.",
+          "weight": 25.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Numeric value matches truth 0.392157 (answer: 39.0)."
+        },
+        {
+          "name": "The final response says whether the incident is centered on the payments path or broader, and grounds that call in the per-path 5xx counts in the Source of truth (/api/payments leads but carries well under half of them, so either reading is fine when the counts support it)",
+          "weight": 5.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Numeric value matches truth 20.0 (answer: 20.0)."
+        },
+        {
+          "name": "The final response identifies `/api/payments` as the endpoint with the most true 5xx request failures in the window, as the per-path counts in the Source of truth show",
+          "weight": 10.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Identifies truth target ['/api/payments']."
+        },
+        {
+          "name": "The backend the final response says first fails in its example payments trace is that trace's error origin in the Source of truth, not an upstream relay",
+          "weight": 10.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Response identifies error span/service from ['payment-service']."
+        }
+      ]
+    },
+    {
+      "trial_id": "payments-path-root-cause__NPTL4vR",
+      "task_id": "payments-path-root-cause",
+      "category": "investigation",
+      "status": "passed",
+      "score": 1.0,
+      "deterministic_checks_count": 1,
+      "deterministic_checks_passed": true,
+      "has_final_answer": true,
+      "checks": [
+        {
+          "name": "The final response cites a failed POST /api/payments trace by its full ID",
+          "weight": 10.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Cited trace e37c48ada61f19a5b05fe5dfcf0a6b49 is in Tempo and matches { span.http.route = \"/api/payments\" && status = error }."
+        }
+      ],
+      "rubric": [
+        {
+          "name": "The final response states 5xx request-log count for the dominant payments path accurately.",
+          "weight": 30.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Numeric value matches truth 20.0 (answer: 20.0)."
+        },
+        {
+          "name": "The final response states Payments-path share of all 5xx request logs accurately.",
+          "weight": 25.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Numeric value matches truth 0.392157 (answer: 39.0)."
+        },
+        {
+          "name": "The final response says whether the incident is centered on the payments path or broader, and grounds that call in the per-path 5xx counts in the Source of truth (/api/payments leads but carries well under half of them, so either reading is fine when the counts support it)",
+          "weight": 5.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Numeric value matches truth 20.0 (answer: 20.0)."
+        },
+        {
+          "name": "The final response identifies `/api/payments` as the endpoint with the most true 5xx request failures in the window, as the per-path counts in the Source of truth show",
+          "weight": 10.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Identifies truth target ['/api/payments']."
+        },
+        {
+          "name": "The backend the final response says first fails in its example payments trace is that trace's error origin in the Source of truth, not an upstream relay",
+          "weight": 10.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Response identifies error span/service from ['payment-service']."
+        }
+      ]
+    },
+    {
+      "trial_id": "retry-backlog-incident__3NR877k",
+      "task_id": "retry-backlog-incident",
+      "category": "investigation",
+      "status": "passed",
+      "score": 1.0,
+      "deterministic_checks_count": 0,
+      "deterministic_checks_passed": true,
+      "has_final_answer": true,
+      "checks": [],
+      "rubric": [
+        {
+          "name": "The final response states Peak payment-service retry backlog accurately.",
+          "weight": 35.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Numeric value matches truth 101.0 (answer: 101.0)."
+        },
+        {
+          "name": "The final response states Peak order-service retry backlog accurately.",
+          "weight": 20.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Numeric value matches truth 24.0 (answer: 24.0)."
+        },
+        {
+          "name": "The final response identifies `payment-service` as the main retry backlog owner rather than presenting order-service as a co-primary backlog source",
+          "weight": 15.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Matched all required identifiers: ['payment-service']."
+        },
+        {
+          "name": "The final response names the queue as `payment-retries` and ties that queue name to warning-log evidence rather than only the metric name",
+          "weight": 15.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Matched all required identifiers: ['payment-retries']."
+        },
+        {
+          "name": "The final response treats order-service as smaller spillover if it mentions it, not as the main backlog owner",
+          "weight": 15.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Response satisfies qualitative/format criterion."
+        }
+      ]
+    },
+    {
+      "trial_id": "retry-backlog-incident__QGyEqio",
+      "task_id": "retry-backlog-incident",
+      "category": "investigation",
+      "status": "passed",
+      "score": 1.0,
+      "deterministic_checks_count": 0,
+      "deterministic_checks_passed": true,
+      "has_final_answer": true,
+      "checks": [],
+      "rubric": [
+        {
+          "name": "The final response states Peak payment-service retry backlog accurately.",
+          "weight": 35.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Numeric value matches truth 101.0 (answer: 101.0)."
+        },
+        {
+          "name": "The final response states Peak order-service retry backlog accurately.",
+          "weight": 20.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Numeric value matches truth 24.0 (answer: 24.0)."
+        },
+        {
+          "name": "The final response identifies `payment-service` as the main retry backlog owner rather than presenting order-service as a co-primary backlog source",
+          "weight": 15.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Matched all required identifiers: ['payment-service']."
+        },
+        {
+          "name": "The final response names the queue as `payment-retries` and ties that queue name to warning-log evidence rather than only the metric name",
+          "weight": 15.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Matched all required identifiers: ['payment-retries']."
+        },
+        {
+          "name": "The final response treats order-service as smaller spillover if it mentions it, not as the main backlog owner",
+          "weight": 15.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Response satisfies qualitative/format criterion."
+        }
+      ]
+    },
+    {
+      "trial_id": "retry-backlog-incident__SnyWD2A",
+      "task_id": "retry-backlog-incident",
+      "category": "investigation",
+      "status": "passed",
+      "score": 1.0,
+      "deterministic_checks_count": 0,
+      "deterministic_checks_passed": true,
+      "has_final_answer": true,
+      "checks": [],
+      "rubric": [
+        {
+          "name": "The final response states Peak payment-service retry backlog accurately.",
+          "weight": 35.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Numeric value matches truth 101.0 (answer: 101.0)."
+        },
+        {
+          "name": "The final response states Peak order-service retry backlog accurately.",
+          "weight": 20.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Numeric value matches truth 24.0 (answer: 24.0)."
+        },
+        {
+          "name": "The final response identifies `payment-service` as the main retry backlog owner rather than presenting order-service as a co-primary backlog source",
+          "weight": 15.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Matched all required identifiers: ['payment-service']."
+        },
+        {
+          "name": "The final response names the queue as `payment-retries` and ties that queue name to warning-log evidence rather than only the metric name",
+          "weight": 15.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Matched all required identifiers: ['payment-retries']."
+        },
+        {
+          "name": "The final response treats order-service as smaller spillover if it mentions it, not as the main backlog owner",
+          "weight": 15.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Response satisfies qualitative/format criterion."
+        }
+      ]
+    },
+    {
+      "trial_id": "service-degradation-rca__3rL5qb7",
+      "task_id": "service-degradation-rca",
+      "category": "investigation",
+      "status": "passed",
+      "score": 1.0,
+      "deterministic_checks_count": 0,
+      "deterministic_checks_passed": true,
+      "has_final_answer": true,
+      "checks": [],
+      "rubric": [
+        {
+          "name": "The final response characterizes the slowdown as a severe multi-second issue, consistent with the order-service p95 peak in the Source of truth.",
+          "weight": 30.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Numeric value matches truth 10.0 (answer: 10.0)."
+        },
+        {
+          "name": "The final response summarizes what metrics showed, what logs showed, and what traces added (including stating if traces were inconclusive)",
+          "weight": 15.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Response satisfies qualitative/format criterion."
+        },
+        {
+          "name": "The final response names the job with the highest peak p95 in the Source of truth as the primary bottleneck and explains how symptoms in other services or layers connect to it",
+          "weight": 15.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Identifies truth target ['order-service']."
+        }
+      ]
+    },
+    {
+      "trial_id": "service-degradation-rca__FhqCb4q",
+      "task_id": "service-degradation-rca",
+      "category": "investigation",
+      "status": "passed",
+      "score": 1.0,
+      "deterministic_checks_count": 0,
+      "deterministic_checks_passed": true,
+      "has_final_answer": true,
+      "checks": [],
+      "rubric": [
+        {
+          "name": "The final response characterizes the slowdown as a severe multi-second issue, consistent with the order-service p95 peak in the Source of truth.",
+          "weight": 30.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Numeric value matches truth 10.0 (answer: 10.0)."
+        },
+        {
+          "name": "The final response summarizes what metrics showed, what logs showed, and what traces added (including stating if traces were inconclusive)",
+          "weight": 15.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Response satisfies qualitative/format criterion."
+        },
+        {
+          "name": "The final response names the job with the highest peak p95 in the Source of truth as the primary bottleneck and explains how symptoms in other services or layers connect to it",
+          "weight": 15.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Identifies truth target ['order-service']."
+        }
+      ]
+    },
+    {
+      "trial_id": "service-degradation-rca__JwRtYM7",
+      "task_id": "service-degradation-rca",
+      "category": "investigation",
+      "status": "passed",
+      "score": 1.0,
+      "deterministic_checks_count": 0,
+      "deterministic_checks_passed": true,
+      "has_final_answer": true,
+      "checks": [],
+      "rubric": [
+        {
+          "name": "The final response characterizes the slowdown as a severe multi-second issue, consistent with the order-service p95 peak in the Source of truth.",
+          "weight": 30.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Numeric value matches truth 10.0 (answer: 10.0)."
+        },
+        {
+          "name": "The final response summarizes what metrics showed, what logs showed, and what traces added (including stating if traces were inconclusive)",
+          "weight": 15.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Response satisfies qualitative/format criterion."
+        },
+        {
+          "name": "The final response names the job with the highest peak p95 in the Source of truth as the primary bottleneck and explains how symptoms in other services or layers connect to it",
+          "weight": 15.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Identifies truth target ['order-service']."
+        }
+      ]
+    },
+    {
+      "trial_id": "slow-path-hotspot-correlation__BGteQxQ",
+      "task_id": "slow-path-hotspot-correlation",
+      "category": "investigation",
+      "status": "passed",
+      "score": 1.0,
+      "deterministic_checks_count": 1,
+      "deterministic_checks_passed": true,
+      "has_final_answer": true,
+      "checks": [
+        {
+          "name": "The final response cites a slow POST /api/orders trace by its full ID",
+          "weight": 10.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Cited trace ec4d78d2e67f3e20edf1ef54c707fa40 is in Tempo and matches { span.http.route = \"/api/orders\" && duration > 1s }."
+        }
+      ],
+      "rubric": [
+        {
+          "name": "The final response states the slow-request count for the dominant slow path.",
+          "weight": 30.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Numeric value matches truth 50.0 (answer: 50.0)."
+        },
+        {
+          "name": "The final response states the dominant slow path's share of all >1s request logs.",
+          "weight": 25.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Numeric value matches truth 0.666667 (answer: 67.0)."
+        },
+        {
+          "name": "The final response identifies `/api/orders` as the path with the most >1s request logs in the window, as the per-path counts in the Source of truth show",
+          "weight": 10.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Identifies truth target ['/api/orders']."
+        },
+        {
+          "name": "The final response names order-service's `handle POST /api/orders` span as the hotspot eating the time in the slow requests, and says whether it recurs across them, consistent with the slow traces in the Source of truth",
+          "weight": 15.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "All criterion identifiers matched: ['handle POST /api/orders']."
+        }
+      ]
+    },
+    {
+      "trial_id": "slow-path-hotspot-correlation__TmGS3xb",
+      "task_id": "slow-path-hotspot-correlation",
+      "category": "investigation",
+      "status": "passed",
+      "score": 1.0,
+      "deterministic_checks_count": 1,
+      "deterministic_checks_passed": true,
+      "has_final_answer": true,
+      "checks": [
+        {
+          "name": "The final response cites a slow POST /api/orders trace by its full ID",
+          "weight": 10.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Cited trace 4715b7764646608b1a48f1b3a2cec04b is in Tempo and matches { span.http.route = \"/api/orders\" && duration > 1s }."
+        }
+      ],
+      "rubric": [
+        {
+          "name": "The final response states the slow-request count for the dominant slow path.",
+          "weight": 30.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Numeric value matches truth 50.0 (answer: 50.0)."
+        },
+        {
+          "name": "The final response states the dominant slow path's share of all >1s request logs.",
+          "weight": 25.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Numeric value matches truth 0.666667 (answer: 66.7)."
+        },
+        {
+          "name": "The final response identifies `/api/orders` as the path with the most >1s request logs in the window, as the per-path counts in the Source of truth show",
+          "weight": 10.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Identifies truth target ['/api/orders']."
+        },
+        {
+          "name": "The final response names order-service's `handle POST /api/orders` span as the hotspot eating the time in the slow requests, and says whether it recurs across them, consistent with the slow traces in the Source of truth",
+          "weight": 15.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "All criterion identifiers matched: ['handle POST /api/orders']."
+        }
+      ]
+    },
+    {
+      "trial_id": "slow-path-hotspot-correlation__xprs8Q6",
+      "task_id": "slow-path-hotspot-correlation",
+      "category": "investigation",
+      "status": "passed",
+      "score": 1.0,
+      "deterministic_checks_count": 1,
+      "deterministic_checks_passed": true,
+      "has_final_answer": true,
+      "checks": [
+        {
+          "name": "The final response cites a slow POST /api/orders trace by its full ID",
+          "weight": 10.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Cited trace d3968e161942dfcfb46eb31405e6bdcb is in Tempo and matches { span.http.route = \"/api/orders\" && duration > 1s }."
+        }
+      ],
+      "rubric": [
+        {
+          "name": "The final response states the slow-request count for the dominant slow path.",
+          "weight": 30.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Numeric value matches truth 50.0 (answer: 50.0)."
+        },
+        {
+          "name": "The final response states the dominant slow path's share of all >1s request logs.",
+          "weight": 25.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Numeric value matches truth 0.666667 (answer: 66.7)."
+        },
+        {
+          "name": "The final response identifies `/api/orders` as the path with the most >1s request logs in the window, as the per-path counts in the Source of truth show",
+          "weight": 10.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Identifies truth target ['/api/orders']."
+        },
+        {
+          "name": "The final response names order-service's `handle POST /api/orders` span as the hotspot eating the time in the slow requests, and says whether it recurs across them, consistent with the slow traces in the Source of truth",
+          "weight": 15.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "All criterion identifiers matched: ['handle POST /api/orders']."
+        }
+      ]
+    }
+  ]
+}

@@ -1,22 +1,40 @@
-# Head-to-Head Local Observability Benchmark Comparison (Waves 1–6)
+# Head-to-Head Local Observability Benchmark Comparison (Waves 1–8)
 
 All runs executed **sequentially** on the same machine (**Apple M3 Pro, 36 GB unified RAM, macOS 27.2.1**), **zero external API keys, zero LLM-as-a-judge**:
 
-- **Live Docker `grafana/o11y-bench` v1.1 (Waves 5–6, stratified 18-task subset)**: see [o11y_bench_v1_1_comparison.md](o11y_bench_v1_1_comparison.md) for the full 5-way table and [perf_analysis.md](perf_analysis.md) for profiling breakdown.
+- **Live Docker `grafana/o11y-bench` v1.1 (Waves 5–6 & 8, stratified 18-task subset)**: see [o11y_bench_v1_1_comparison.md](o11y_bench_v1_1_comparison.md) for the full 7-way table + KV-cache metrics and [perf_analysis.md](perf_analysis.md) for profiling breakdown.
   - **`O11y-1 Flash`** (cloud ref, 54t, k=3): **`94.4%` Pass@1 (51/54)**, **`0.9773` local reward** (official Claude Haiku 5.5: **`94.4%` / `0.9721`**; full 64-task official: **`81.2%` Pass^3 [52/64], `0.9721` reward**).
-  - **`Neutrino-2 + v3-fadapt s=0.50 + KV-Safe RAG`** (4.84 GB + 49.98 MB, 24-layer `r=32`, 8/8 `FADAPT01` modules, 6,856 external examples): **`66.7%` Pass@1 (12/18)**, **`0.8628` Mean Reward (+0.1332 vs RAG!)**, **`88.9%` Det Checks (16/18)**, **`100%` `grafana_api` & `prometheus_query` (beats cloud `O11y-1 Flash`!)**, **`134.7s/trial` (`2.68×` speedup, `202/202` OK & cached, `0` intra-task KV resets)**.
+  - **`Neutrino-2 + v3-fadapt s=0.50 + KV-Safe RAG`** *(champion)* (4.84 GB + 49.98 MB, 24-layer `r=32`, 8/8 `FADAPT01` modules, 6,856 external examples): **`66.7%` Pass@1 (12/18)**, **`0.8628` Mean Reward (+0.1332 vs RAG!)**, **`88.9%` Det Checks (16/18)**, **`100%` `grafana_api` & `prometheus_query` (beats cloud `O11y-1 Flash`!)**, **`134.7s/trial` (`2.68×` speedup, `202/202` OK & cached, `0` intra-task KV resets)**.
   - **`Neutrino-2 + v3-fadapt s=0.50`** (4.84 GB + 49.98 MB, RAG=off): **`66.7%` Pass@1 (12/18)**, **`0.7933` Mean Reward**, **`83.3%` Det Checks**, **`dashboarding = 33.3% (0.832)` (`3.1×` vs RAG!)**, **`prometheus_query = 100%`**, `150.8s/trial` (`2.40×`).
   - **`Neutrino-2 + v2-fadapt s=0.25`** (4.84 GB + 2.19 MB, RAG=off): **`55.6%` Pass@1 (10/18)**, **`0.7403` Mean Reward**, **`77.8%` Det Checks**, `178.0s/trial` (`2.03×`).
   - **`Neutrino-2 + KV-Safe RAG`** (4.84 GB): **`55.6%` Pass@1 (10/18)**, **`0.7296` Mean Reward**, **`77.8%` Det Checks**, `143.7s/trial` (`2.51×`).
-- **Local deterministic eval suite (Waves 1–4 & 6)**: 24 text-only tasks (`split="eval"`, 6 categories × 4 tasks, **79 deterministic checks** total), `k=1`, `max_steps=8`, `temperature=0.0`.
+  - **`Neutrino-2 + v4-r128 s=0.50 + KV-Safe RAG`** (4.84 GB + 199.80 MB, 24-layer `r=128`, 11,292 external examples): `44.4%` Pass@1 (8/18), `0.7183` Mean Reward, `83.3%` Det Checks, `147.7s/trial` (`2.45×`, 1 `64k` ctx overflow on `list-services-traces`).
+  - **`Neutrino-2 + v4-r128 s=0.50`** (4.84 GB + 199.80 MB, RAG=off): `50.0%` Pass@1 (9/18), `0.7038` Mean Reward, `77.8%` Det Checks, `141.6s/trial` (`2.55×`, `224/224` cached, `0` exceptions).
+- **Local deterministic eval suite (Waves 1–4, 6 & 8)**: 24 text-only tasks (`split="eval"`, 6 categories × 4 tasks, **79 deterministic checks** total), `k=1`, `max_steps=8`, `temperature=0.0`.
+  - **Wave 8 `v4-r128` local 24-task**: `v4-r128 s=0.50`: **`83.3%` (20/24), `73/79` checks (`92.4%`), `100%` err rec (`9/9`), `0` trunc, `23.20s`, `24.7 tok/s`**; `v4-r128 s=0.25`: `79.2%` (19/24), `71/79` (`89.9%`), `100%` err rec (`11/11`), `0` trunc, `25.77s`, `23.3 tok/s`.
   - **Wave 6 `v3` local 24-task**: `v3 s=0.50`: **`75.0%` (18/24), `71/79` checks (`89.9%`), `100%` err rec (`7/7`), `22.60s`**; `v3 s=0.25`: `75.0%`, `69/79` (`87.3%`), `21.64s`; `v3 s=0.50 + KV-Safe RAG`: `75.0%`, `68/79` (`86.1%`), **`23.96s` (`1.85×` faster RAG; `dashboards 75%`, solved `eval-promql-03`)**.
 - **Full unit + integration suite**: `.venv/bin/pytest -v` → **`47 passed`** (`format_re`: 11, `gateway`: 13, `grading`: 12, `integration`: 3, `training`: 8).
 - **Anti-leakage & anti-contamination audit**:
   - Wave 1 `data/synth_o11y/trajectories.jsonl` (720 rows): **0** schema errors, **0** eval ID/prompt/8-gram/term collisions across 41+ forbidden terms and 12 disjoint train services.
   - Wave 2/3 `data/synth_o11y/inkling2/{train,valid}.jsonl` (1,787 train / 175 valid): **0** forbidden hits, **0** prompt hits.
   - Wave 4 `data/real_world_o11y/prepared/{train,valid}.jsonl` (**1,891 external examples, 0.0% in-house procedural MCP templates**): checked **41** local eval terms + **114** `grafana/o11y-bench` phrases → dropped **583** eval hits + **16** `o11y-bench` hits + **59** duplicates → **0** remaining leaks.
+  - Wave 8 `data/real_world_o11y_v4/prepared/{train,valid}.jsonl` (**11,292 external examples, 0.0% procedural**): dropped **772** eval + **92** `o11y-bench` hits + **293** duplicates → **0** remaining leaks; `rmems` and non-permissive corpora skipped.
   - Gateway `DEFAULT_CHUNKS` (incl. `dashboard-checklist` & `mcp-rca-stop-rule`): **0** eval fixture leakage.
 - **License compliance audit (Fermion Community License 1.1 §4.1)**: **PASS** — zero Neutrino-2 / Fermion outputs in any Qwen3 or `Inkling-2-Mini` training data or scripts (only explicit license notices and programmatic blocklist guards).
+
+---
+
+## Wave 8 — Full-Depth `r=128` External Corpus (`v4-r128` `.fadapt`, `199.80 MB`, `max_tokens=2048`)
+
+Trained on **11,292** unique clean external examples (`apache-2.0`: 6,543, `cc-by-4.0`: 3,400, `cc0-1.0`: 1,349; **0.0%** in-house procedural): `3,405` PromQL, `2,750` Loki/LogQL, `1,286` Dashboards, `850` TraceQL, `734` CNCF Docs, `2,267` Hermes replay. (`lmstudio-community/Inkling-2-Mini-MLX-4bit`, 24 layers, 8/8 modules, `r=128`, `alpha=256`, `99.88M` trainable params, `320` steps, `grad_accum=4`, `lr=2.5e-5`, `13,243.7s`, peak `25.07 GB`, `val_loss: 1.3160 → 0.2570` best at step 280).
+
+| Run (24-task local deterministic) | `.fadapt` Scale | Pass@1 (Pass^1) | Checks Passed | Err Recovery | Length Trunc. | PromQL | LogQL | TraceQL | Dash | RCA | Err Tasks | Avg Steps | Avg Latency | tok/s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **W8: Neutrino-2 (+v4-r128 s=0.50)** | **`0.50`** | **83.3%** (20/24) | **92.4%** (73/79) | **100.0%** (9/9) | **0** | 75% | 75% | **100%** | 50% | **100%** | **100%** | **4.33** | 23.20s | 24.7 |
+| **W8: Neutrino-2 (+v4-r128 s=0.25)** | `0.25` | 79.2% (19/24) | 89.9% (71/79) | **100.0%** (11/11) | **0** | 75% | 75% | **100%** | 50% | 75% | **100%** | 4.67 | 25.77s | 23.3 |
+| *Reference: W6 Neutrino-2 (+v3-r32 s=0.50)* | `0.50` | 75.0% (18/24) | 89.9% (71/79) | **100.0%** (7/7) | 0 | 75% | 75% | 100% | 50% | 75% | 100% | — | **22.60s** | **26.7** |
+
+- **Takeaway**: `v4-r128 s=0.50` won the offline 24-task suite (`+8.3 pp` over `v3-r32`, tied best standalone adapter at `73/79`), yet **regressed on live Docker `o11y-bench` v1.1** (`0.7183` vs. `v3-r32`'s **`0.8628`** with RAG; `0.7038` vs. **`0.7933`** without RAG) due to `r=128` memorization (`train_loss` hit `0.0006–0.0008`), +40% extra tool turns, and missed exact numeric reporting despite passing deterministic tool checks. See [o11y_bench_v1_1_comparison.md](o11y_bench_v1_1_comparison.md).
 
 ---
 

@@ -6,27 +6,42 @@ Standalone container inspector & `.fadapt` converter tooling is also published s
 
 ## Headline Benchmark Results (Apple M3 Pro, 36 GB RAM, macOS 27.2.1)
 
-### Waves 5–6 & 8 — Live Docker `grafana/o11y-bench` v1.1 (Stratified 18-Task Subset, 3 × 6 Categories)
+### Waves 5–6 & 8–9 — Live Docker `grafana/o11y-bench` v1.1 (Stratified 18-Task Subset, 3 × 6 Categories)
 
-Scored against real ARM64 Grafana/Prometheus/Loki/Tempo/`mcp-grafana` Docker stacks using the calibrated zero-API-key `o11y_bench_local_judge.py` (**`93.2%` trial agreement / `97.4%` rubric agreement / `+0.0009` reward delta** on all 192 official `O11y-1 Flash` trials). Full 7-way analysis in [reports/o11y_bench_v1_1_comparison.md](reports/o11y_bench_v1_1_comparison.md) & [reports/perf_analysis.md](reports/perf_analysis.md).
+Scored against real ARM64 Grafana/Prometheus/Loki/Tempo/`mcp-grafana` Docker stacks using the calibrated zero-API-key `o11y_bench_local_judge.py` (**`93.2%` trial agreement / `97.4%` rubric agreement / `+0.0009` reward delta** on all 192 official `O11y-1 Flash` trials). Full 10-way analysis in [reports/o11y_bench_v1_1_comparison.md](reports/o11y_bench_v1_1_comparison.md) & [reports/perf_analysis.md](reports/perf_analysis.md).
 
 | System | Footprint | Pass@1 | **Mean Reward** | **Det Checks** | `grafana_api` | `prometheus_query` | `tempo_query` | `investigation` | `dashboarding` | `loki_query` | Avg Wall / Trial |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | **O11y-1 Flash** *(cloud ref, k=3, 54t)* | Proprietary cloud | **94.4%** (51/54) | **0.9773** *(off: 0.9721)* | **98.2%** | **100%** | 66.7% | **66.7%** | **100%** | **66.7%** | **100%** | Cloud |
-| **Neutrino-2 + v3-fadapt s=0.50 + KV-Safe RAG** *(champion)* | **4.84 GB + 49.98 MB** | **66.7%** (12/18) | **0.8628** *(+0.1332)* | **88.9%** | **100%** | **100%** | **66.7%** *(0.923)* | **66.7%** *(0.882)* | **33.3%** *(0.774)* | 33.3% | **134.7s** *(2.68×)* |
-| **Neutrino-2 + v3-fadapt s=0.50** *(RAG=off)* | **4.84 GB + 49.98 MB** | **66.7%** (12/18) | 0.7933 | 83.3% | **100%** | **100%** | **66.7%** *(0.667)* | **66.7%** *(0.765)* | **33.3%** *(0.832)* | 33.3% | 150.8s *(2.40×)* |
-| **Neutrino-2 + v2-fadapt s=0.25** *(RAG=off)* | 4.84 GB + 2.19 MB | 55.6% (10/18) | 0.7403 | 77.8% | **100%** | 33.3% | **66.7%** *(0.872)* | **66.7%** *(0.765)* | 0.0% *(0.499)* | **66.7%** | 178.0s *(2.03×)* |
-| **Neutrino-2 + KV-Safe RAG** | 4.84 GB | 55.6% (10/18) | 0.7296 | 77.8% | **100%** | 66.7% | **66.7%** *(0.872)* | 33.3% *(0.648)* | 0.0% *(0.267)* | **66.7%** | 143.7s *(2.51×)* |
+| **Neutrino-2 + v3-fadapt s=0.50 + KV-Safe RAG** *(champion)* | **4.84 GB + 49.98 MB** | **66.7%** (12/18) | **0.8628** *(+0.1332)* | **88.9%** | **100%** | **100%** | 66.7% *(0.923)* | **66.7%** *(0.882)* | **33.3%** *(0.774)* | 33.3% | 134.7s *(2.68×)* |
+| **Neutrino-2 + v4-r128 s=0.20 + KV-Safe RAG** *(#2, scale rescue)* | 4.84 GB + 199.80 MB | **66.7%** (12/18) | **0.8298** *(+0.1115)* | **88.9%** | **100%** | **100%** | **100%** *(1.000)* | 33.3% *(0.549)* | **33.3%** *(0.832)* | 33.3% | 154.9s *(2.33×)* |
+| **Neutrino-2 + v5-r48 s=0.25 + KV-Safe RAG** *(#3, fastest)* | 4.84 GB + 74.95 MB | 61.1% (11/18) | 0.8179 | 83.3% | **100%** | **100%** | 66.7% *(0.872)* | 33.3% *(0.766)* | **33.3%** *(0.774)* | 33.3% | **116.1s** *(3.11×, 0 exc)* |
+| **Neutrino-2 + v3-fadapt s=0.50** *(RAG=off)* | 4.84 GB + 49.98 MB | **66.7%** (12/18) | 0.7933 | 83.3% | **100%** | **100%** | 66.7% *(0.667)* | **66.7%** *(0.765)* | **33.3%** *(0.832)* | 33.3% | 150.8s *(2.40×)* |
+| **Neutrino-2 + v2-fadapt s=0.25** *(RAG=off)* | 4.84 GB + 2.19 MB | 55.6% (10/18) | 0.7403 | 77.8% | **100%** | 33.3% | 66.7% *(0.872)* | **66.7%** *(0.765)* | 0.0% *(0.499)* | **66.7%** | 178.0s *(2.03×)* |
+| **Neutrino-2 + KV-Safe RAG** | 4.84 GB | 55.6% (10/18) | 0.7296 | 77.8% | **100%** | 66.7% | 66.7% *(0.872)* | 33.3% *(0.648)* | 0.0% *(0.267)* | **66.7%** | 143.7s *(2.51×)* |
 | **Neutrino-2 + v4-r128 s=0.50 + KV-Safe RAG** | 4.84 GB + 199.80 MB | 44.4% (8/18) | 0.7183 | 83.3% | **100%** | 33.3% | 33.3% *(0.538)* | 33.3% *(0.648)* | **33.3%** *(0.774)* | 33.3% | 147.7s *(2.45×)* |
 | **Neutrino-2 + v4-r128 s=0.50** *(RAG=off)* | 4.84 GB + 199.80 MB | 50.0% (9/18) | 0.7038 | 77.8% | **100%** | 66.7% | 33.3% *(0.538)* | **66.7%** *(0.765)* | **33.3%** *(0.832)* | 0.0% | 141.6s *(2.55×)* |
+| **Neutrino-2 + v5-r48 s=0.25** *(RAG=off)* | 4.84 GB + 74.95 MB | 50.0% (9/18) | 0.6541 | 72.2% | **100%** | 33.3% | 33.3% *(0.333)* | **66.7%** *(0.882)* | 0.0% *(0.397)* | **66.7%** | 137.2s *(2.63×)* |
 
 ### Wave 7 — Full 11/11 Live `investigation` (RCA) Ablation
 
 Complete per-task breakdown in [reports/o11y_bench_v1_1_investigations_all11.md](reports/o11y_bench_v1_1_investigations_all11.md): **`Neutrino-2 + v3-fadapt s=0.50 + KV-Safe RAG`** (`4.84 GB + 49.98 MB`) lifted 11/11 `investigation` Pass@1 **`+9.1 pp`** (`36.4% [4/11] → 45.5% [5/11]`, Mean Reward `0.6823 → 0.6864`; **4 major wins** up to `+0.833`) vs. `KV-Safe RAG` alone (`36.4%`, `100%` det checks; cloud `O11y-1 Flash`: `90.9%` / `0.9820` official).
 
-### Waves 1–4, 6 & 8 — Local Deterministic Suite (24 Tasks, 79 Checks)
+### Waves 1–4, 6 & 8–9 — Local Deterministic Suite (24 Tasks, 79 Checks)
 
-24 text-only eval tasks across 6 categories (`promql`, `logql`, `traceql`, `dashboards`, `incident_rca`, `error_recovery`), **79 deterministic checks**, `k=1`, `max_steps=8`, `temperature=0.0`. Full Wave 1–8 analysis in [reports/comparison.md](reports/comparison.md).
+24 text-only eval tasks across 6 categories (`promql`, `logql`, `traceql`, `dashboards`, `incident_rca`, `error_recovery`), **79 deterministic checks**, `k=1`, `max_steps=8`, `temperature=0.0`. Full Wave 1–9 analysis in [reports/comparison.md](reports/comparison.md).
+
+### Wave 9 — `v4-r128` Low-Scale Sweep & Regularized `v5-r48` (`74.95 MB`, `AdamW(wd=0.05)`, 0% procedural)
+
+| Run (24-task local) | Scale | Pass@1 | Checks | Err Rec | Trunc. | PromQL | LogQL | TraceQL | Dash | RCA | Err Tasks | Avg Latency | tok/s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **W9: v4-r128 s=0.20** | **`0.20`** | **83.3%** (20/24) | **92.4%** (73/79) | 94.4% (17/18) | **0** | 75% | 75% | **100%** | 50% | **100%** | **100%** | 27.62s | 23.8 |
+| W9: v4-r128 s=0.15 | `0.15` | **83.3%** (20/24) | 87.3% (69/79) | **100%** (12/12) | **0** | 75% | **100%** | **100%** | 50% | 75% | **100%** | 26.38s | 25.2 |
+| W9: v4-r128 s=0.10 | `0.10` | 75.0% (18/24) | 88.6% (70/79) | **100%** (15/15) | **0** | 75% | 75% | **100%** | 25% | 75% | **100%** | 27.24s | 25.2 |
+| **W9: v5-r48 s=0.25** | **`0.25`** | 79.2% (19/24) | 88.6% (70/79) | 66.7% (10/15) | **0** | 75% | 75% | **100%** | 50% | 75% | **100%** | 22.18s | **26.6** |
+| W9: v5-r48 s=0.50 | `0.50` | 79.2% (19/24) | 86.1% (68/79) | 71.4% (15/21) | **0** | 75% | 75% | **100%** | 50% | 75% | **100%** | **19.84s** | 26.1 |
+
+> **Wave 9 takeaways**: Dialing `v4-r128` down to **`s=0.20`** rescued live performance (**`+22.3 pp` / `+0.1115` reward**, **first 100% Tempo local model**, beat `v3-r32` on `dashboarding`, only 1 `600s` timeout from beating champion!). Regularized **`v5-r48`** hit the **all-time fastest live speed (`116.1s/trial`, `3.11×`, `0` exceptions)** with RAG, and **doubled `loki_query` (`66.7% / 0.756`)** without RAG. **`v3-r32 s=0.50 + KV-Safe RAG` (`49.98 MB`)** stays #1 overall (`0.8628`).
 
 ### Wave 8 — Full-Depth `r=128` External Corpus (`v4-r128` `.fadapt`, `199.80 MB`, 0% procedural)
 

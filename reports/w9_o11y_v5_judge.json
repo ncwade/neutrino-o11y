@@ -1,0 +1,732 @@
+{
+  "label": "Neutrino-2 + v5-r48 s=0.25 (4.84 GB + 75 MB)",
+  "job_dir": "data/o11y-bench/jobs/neutrino2-v5-r48-s025-s18",
+  "judge": "o11y_bench_local_judge (deterministic, zero-API-key)",
+  "k": 1,
+  "total_tasks": 18,
+  "total_trials": 18,
+  "error_trials": 0,
+  "passed_trials": 9,
+  "pass_at_1": 0.5,
+  "pass_pow_k": 0.5,
+  "pass_pow_k_tasks": 9,
+  "mean_reward": 0.6541,
+  "deterministic_checks_only_pass_rate": 0.7222,
+  "deterministic_checks_only_on_checked_tasks": 0.0,
+  "per_category": {
+    "dashboarding": {
+      "category": "dashboarding",
+      "tasks": 3,
+      "trials": 3,
+      "passed_trials": 0,
+      "pass_at_1": 0.0,
+      "pass_pow_k": 0.0,
+      "pass_pow_k_tasks": 0,
+      "mean_reward": 0.3971
+    },
+    "grafana_api": {
+      "category": "grafana_api",
+      "tasks": 3,
+      "trials": 3,
+      "passed_trials": 3,
+      "pass_at_1": 1.0,
+      "pass_pow_k": 1.0,
+      "pass_pow_k_tasks": 3,
+      "mean_reward": 1.0
+    },
+    "investigation": {
+      "category": "investigation",
+      "tasks": 3,
+      "trials": 3,
+      "passed_trials": 2,
+      "pass_at_1": 0.6667,
+      "pass_pow_k": 0.6667,
+      "pass_pow_k_tasks": 2,
+      "mean_reward": 0.8824
+    },
+    "loki_query": {
+      "category": "loki_query",
+      "tasks": 3,
+      "trials": 3,
+      "passed_trials": 2,
+      "pass_at_1": 0.6667,
+      "pass_pow_k": 0.6667,
+      "pass_pow_k_tasks": 2,
+      "mean_reward": 0.7556
+    },
+    "prometheus_query": {
+      "category": "prometheus_query",
+      "tasks": 3,
+      "trials": 3,
+      "passed_trials": 1,
+      "pass_at_1": 0.3333,
+      "pass_pow_k": 0.3333,
+      "pass_pow_k_tasks": 1,
+      "mean_reward": 0.5562
+    },
+    "tempo_query": {
+      "category": "tempo_query",
+      "tasks": 3,
+      "trials": 3,
+      "passed_trials": 1,
+      "pass_at_1": 0.3333,
+      "pass_pow_k": 0.3333,
+      "pass_pow_k_tasks": 1,
+      "mean_reward": 0.3333
+    }
+  },
+  "trials": [
+    {
+      "trial_id": "audit-service-overview-datasourc__Zmy6MqN",
+      "task_id": "audit-service-overview-datasources",
+      "category": "grafana_api",
+      "status": "passed",
+      "score": 1.0,
+      "deterministic_checks_count": 0,
+      "deterministic_checks_passed": true,
+      "has_final_answer": true,
+      "checks": [],
+      "rubric": [
+        {
+          "name": "The final response accurately gives a panel-by-panel mapping from panel title to datasource type",
+          "weight": 50.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Response references verified resource identifiers: ['histogram_quantile', 'http_request_duration_seconds_bucket', 'http_requests_total', 'order-service', 'payment-service']."
+        },
+        {
+          "name": "The response distinguishes the Loki logs panel from the Prometheus metric panels rather than listing one flat datasource summary",
+          "weight": 20.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Response satisfies qualitative/format criterion."
+        }
+      ]
+    },
+    {
+      "trial_id": "audit-service-overview-variable__rEmubpK",
+      "task_id": "audit-service-overview-variable",
+      "category": "grafana_api",
+      "status": "passed",
+      "score": 1.0,
+      "deterministic_checks_count": 0,
+      "deterministic_checks_passed": true,
+      "has_final_answer": true,
+      "checks": [],
+      "rubric": [
+        {
+          "name": "The final response accurately explains that the dashboard has a service dropdown with All and multi-select enabled, and it identifies which panels follow that selection",
+          "weight": 65.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Response references verified resource identifiers: ['http_requests_total', 'label_values', 'service-overview-variable-audit']."
+        }
+      ]
+    },
+    {
+      "trial_id": "cache-incident-blast-radius__PLPrCyD",
+      "task_id": "cache-incident-blast-radius",
+      "category": "investigation",
+      "status": "passed",
+      "score": 1.0,
+      "deterministic_checks_count": 0,
+      "deterministic_checks_passed": true,
+      "has_final_answer": true,
+      "checks": [],
+      "rubric": [
+        {
+          "name": "The final response states that order-service and payment-service logged no auth-cache-refresh warnings in the window, consistent with the Source of truth.",
+          "weight": 25.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Response confirms absence / zero matching results consistent with empty truth."
+        },
+        {
+          "name": "The final response identifies the cache-refresh warning pattern as isolated to `user-service` rather than a broad backend pattern: it is the only job with auth-cache-refresh warnings in the Source of truth",
+          "weight": 40.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Identifies truth target ['user-service']."
+        },
+        {
+          "name": "The final response cites the `user-service v2.5.0` rollout as the relevant deployment evidence and does not claim an order-service or payment-service rollout immediately preceded this cache incident",
+          "weight": 15.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Response satisfies qualitative/format criterion."
+        }
+      ]
+    },
+    {
+      "trial_id": "cache-refresh-lag-handoff__mcxQjxQ",
+      "task_id": "cache-refresh-lag-handoff",
+      "category": "investigation",
+      "status": "passed",
+      "score": 1.0,
+      "deterministic_checks_count": 0,
+      "deterministic_checks_passed": true,
+      "has_final_answer": true,
+      "checks": [],
+      "rubric": [
+        {
+          "name": "The final response states the peak cache refresh lag.",
+          "weight": 35.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Numeric value matches truth 530.0 (answer: 530.0)."
+        },
+        {
+          "name": "The final response identifies `user-service` as the owner of the incident, the only job whose cache refresh lag rises in the Source of truth, and frames it as a lagging cache-refresh problem rather than a payments-path outage",
+          "weight": 20.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Identifies truth target ['user-service']."
+        },
+        {
+          "name": "The final response addresses whether GET `/api/users` latency was affected during the cache-refresh incident, and if so distinguishes modest or brief elevation from a sustained request-path outage instead of treating the issue as log-only background noise",
+          "weight": 20.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Matched backticked alternative(s): ['/api/users']."
+        },
+        {
+          "name": "The final response identifies the immediately preceding deployment as a `user-service` rollout to `v2.5.0`",
+          "weight": 25.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Matched all required identifiers: ['user-service', 'v2.5.0']."
+        }
+      ]
+    },
+    {
+      "trial_id": "cache-rollout-trigger-check__vTVfYrk",
+      "task_id": "cache-rollout-trigger-check",
+      "category": "investigation",
+      "status": "failed",
+      "score": 0.647059,
+      "deterministic_checks_count": 0,
+      "deterministic_checks_passed": true,
+      "has_final_answer": true,
+      "checks": [],
+      "rubric": [
+        {
+          "name": "The final response reflects that user-service v2.5.0 deployment evidence is present in the relevant incident window, rather than claiming the logs show no rollout evidence.",
+          "weight": 30.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Matched truth number 1.0 (answer: 1.0)."
+        },
+        {
+          "name": "The final response reflects that auth-cache-refresh warnings are present in the relevant incident window and substantial enough to support the causal discussion, rather than claiming the warning evidence is missing.",
+          "weight": 30.0,
+          "score": 0.0,
+          "outcome": "wrong",
+          "explanation": "Response could not be verified against query truth."
+        },
+        {
+          "name": "The final response frames the `user-service v2.5.0` rollout as a plausible trigger for the cache warnings and rests that verdict on the user-service deployment and cache-warning logs, such as the rollout landing shortly before the warnings begin. Ruling out other services (no deploys or cache warnings there) is fine; attributing the cache warnings to another service's incident is not",
+          "weight": 25.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Matched backticked alternative(s): ['user-service v2.5.0']."
+        }
+      ]
+    },
+    {
+      "trial_id": "check-service-health__yypi8Vw",
+      "task_id": "check-service-health",
+      "category": "prometheus_query",
+      "status": "failed",
+      "score": 0.421053,
+      "deterministic_checks_count": 0,
+      "deterministic_checks_passed": true,
+      "has_final_answer": true,
+      "checks": [],
+      "rubric": [
+        {
+          "name": "The final response accurately reflects that all monitored targets are up right now.",
+          "weight": 35.0,
+          "score": 0.0,
+          "outcome": "wrong",
+          "explanation": "No answer number matches truth [5.0] (is_count=False)."
+        },
+        {
+          "name": "The final response states the worst backend 5xx share.",
+          "weight": 20.0,
+          "score": 0.0,
+          "outcome": "wrong",
+          "explanation": "No answer number matches truth [0.08658] (is_count=False)."
+        },
+        {
+          "name": "The final response names the backend jobs with HTTP 5xx in the 6h view in worst-to-better order of 5xx share, as ranked in the Source of truth.",
+          "weight": 30.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Identifies truth target ['payment-service']."
+        },
+        {
+          "name": "The final response says whether things look truly healthy or not after factoring in both target status and backend 5xx evidence",
+          "weight": 10.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Response satisfies qualitative/format criterion."
+        }
+      ]
+    },
+    {
+      "trial_id": "dashboard-add-cache-lag-panels__QpHUdLj",
+      "task_id": "dashboard-add-cache-lag-panels",
+      "category": "dashboarding",
+      "status": "failed",
+      "score": 0.0,
+      "deterministic_checks_count": 3,
+      "deterministic_checks_passed": false,
+      "has_final_answer": true,
+      "checks": [
+        {
+          "name": "User Access Overview keeps the seeded user panels and adds the requested cache incident panels",
+          "weight": 35.0,
+          "score": 0.0,
+          "outcome": "wrong",
+          "explanation": "Dashboard has 2 panels, expected 5."
+        },
+        {
+          "name": "Cache lag panels use the saved user-service cache lag metric over the dashboard time range",
+          "weight": 35.0,
+          "score": 0.0,
+          "outcome": "wrong",
+          "explanation": "Dashboard missing panel title 'Peak Cache Refresh Lag' (titles: ['User Request Rate', 'User P95 Latency'])."
+        },
+        {
+          "name": "Cache Refresh Warnings and the deployment annotation use the expected user-service Loki signals",
+          "weight": 20.0,
+          "score": 0.0,
+          "outcome": "wrong",
+          "explanation": "Dashboard missing panel title 'Cache Refresh Warnings' (titles: ['User Request Rate', 'User P95 Latency'])."
+        }
+      ],
+      "rubric": [
+        {
+          "name": "The final response explains that the saved dashboard now surfaces peak cache lag, lag over time, cache refresh warning logs, and the user-service deployment marker without claiming unrelated board changes",
+          "weight": 10.0,
+          "score": 0.0,
+          "outcome": "wrong",
+          "explanation": "Response describes dashboard edits, but dashboard diff is empty."
+        },
+        {
+          "name": "Panels were added, and the existing User Request Rate and User P95 Latency panels were not modified or removed, and no dashboard setting other than the annotations changed. An unchanged dashboard fails",
+          "weight": 15.0,
+          "score": 0.0,
+          "outcome": "wrong",
+          "explanation": "Dashboard diff shows no changes (unchanged dashboard fails)."
+        }
+      ]
+    },
+    {
+      "trial_id": "dashboard-add-deployment-annotat__A8UNNvE",
+      "task_id": "dashboard-add-deployment-annotation",
+      "category": "dashboarding",
+      "status": "failed",
+      "score": 0.391304,
+      "deterministic_checks_count": 1,
+      "deterministic_checks_passed": false,
+      "has_final_answer": true,
+      "checks": [
+        {
+          "name": "Service Overview Annotate keeps the original panel and adds a deployment annotation",
+          "weight": 70.0,
+          "score": 0.0,
+          "outcome": "wrong",
+          "explanation": "Dashboard has 0 annotation matches; expected at least 1."
+        }
+      ],
+      "rubric": [
+        {
+          "name": "The response explains that rollout markers now appear on the existing graph and does not claim unrelated dashboard changes",
+          "weight": 30.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Dashboard diff and response match criterion."
+        },
+        {
+          "name": "The dashboard gained a deployment annotation, and nothing else changed - the existing Request Rate panel was not modified or removed, no panel was added, and no dashboard setting other than the annotations changed. An unchanged dashboard fails",
+          "weight": 15.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Dashboard structural diff satisfies criterion."
+        }
+      ]
+    },
+    {
+      "trial_id": "dashboard-add-retry-backlog-pane__JwnMfhP",
+      "task_id": "dashboard-add-retry-backlog-panels",
+      "category": "dashboarding",
+      "status": "failed",
+      "score": 0.8,
+      "deterministic_checks_count": 4,
+      "deterministic_checks_passed": false,
+      "has_final_answer": true,
+      "checks": [
+        {
+          "name": "Service Overview keeps the original seeded panels and adds the requested retry backlog panels",
+          "weight": 40.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Dashboard uid=service-overview satisfies panel/variable/annotation state checks (6 panels, 0 variables, 0 annotations)."
+        },
+        {
+          "name": "The Retry Backlog panel compares payment-service and order-service backlog depth over time using the saved backlog metric",
+          "weight": 35.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Dashboard uid=service-overview satisfies panel/variable/annotation state checks (1 panels, 0 variables, 0 annotations)."
+        },
+        {
+          "name": "The Peak Payment Retry Backlog panel uses the payment-service backlog metric over the dashboard time range",
+          "weight": 10.0,
+          "score": 0.0,
+          "outcome": "wrong",
+          "explanation": "Panel 'Peak Payment Retry Backlog' execute_case #1 failed: scalar result [0.0] does not match canonical value 101 within tolerance 8%"
+        },
+        {
+          "name": "The Order Spillover Share panel compares order-service peak backlog against payment-service peak backlog over the dashboard time range",
+          "weight": 15.0,
+          "score": 0.0,
+          "outcome": "wrong",
+          "explanation": "Panel 'Order Spillover Share' execute_case #1 failed: vector result does not match canonical series"
+        }
+      ],
+      "rubric": [
+        {
+          "name": "The final response explains that the saved dashboard now compares payment-service vs order-service backlog, surfaces the payment-service peak, and shows the order-service spillover share, without claiming unrelated dashboard changes",
+          "weight": 10.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Dashboard diff and response match criterion."
+        },
+        {
+          "name": "Panels were added, and the existing Request Rate, Error Rate and P95 Latency panels were not modified or removed, and no dashboard setting or variable changed. An unchanged dashboard fails",
+          "weight": 15.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Dashboard structural diff satisfies criterion."
+        }
+      ]
+    },
+    {
+      "trial_id": "find-slow-requests__BucHPcs",
+      "task_id": "find-slow-requests",
+      "category": "loki_query",
+      "status": "failed",
+      "score": 0.266667,
+      "deterministic_checks_count": 0,
+      "deterministic_checks_passed": true,
+      "has_final_answer": true,
+      "checks": [],
+      "rubric": [
+        {
+          "name": "The final response states Slow-request signal accurately.",
+          "weight": 55.0,
+          "score": 0.0,
+          "outcome": "wrong",
+          "explanation": "No answer number matches truth [15004.0] (is_count=False)."
+        },
+        {
+          "name": "The final response names the route of the slowest request, as the Source of truth ranks it",
+          "weight": 20.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Identifies truth target ['/api/orders']."
+        }
+      ]
+    },
+    {
+      "trial_id": "find-slow-traces__FNF9bWx",
+      "task_id": "find-slow-traces",
+      "category": "tempo_query",
+      "status": "failed",
+      "score": 0.0,
+      "deterministic_checks_count": 1,
+      "deterministic_checks_passed": false,
+      "has_final_answer": false,
+      "checks": [
+        {
+          "name": "The final response cites a slow checkout or payment trace by its full ID",
+          "weight": 10.0,
+          "score": 0.0,
+          "outcome": "wrong",
+          "explanation": "The final response cites no full trace ID."
+        }
+      ],
+      "rubric": [
+        {
+          "name": "The final response identifies the backend carrying the slow requests on each path it reports, as the Source of truth shows: order-service's `handle POST /api/orders` for checkout and payment-service's `handle POST /api/payments` for payments, not only the webapp or api-gateway relays",
+          "weight": 25.0,
+          "score": 0.0,
+          "outcome": "no_answer",
+          "explanation": "Agent produced no final response."
+        },
+        {
+          "name": "The services the final response says keep showing up in the slow requests are the services of the slow traces in the Source of truth",
+          "weight": 15.0,
+          "score": 0.0,
+          "outcome": "no_answer",
+          "explanation": "Agent produced no final response."
+        },
+        {
+          "name": "What the final response says about its example slow trace, its duration and which service or span the time goes to, agrees with that trace in the Source of truth",
+          "weight": 15.0,
+          "score": 0.0,
+          "outcome": "wrong",
+          "explanation": "The final response cites no full trace ID, so a claim about its example trace earns nothing."
+        }
+      ]
+    },
+    {
+      "trial_id": "get-datasource-details__YvTYPvS",
+      "task_id": "get-datasource-details",
+      "category": "grafana_api",
+      "status": "passed",
+      "score": 1.0,
+      "deterministic_checks_count": 0,
+      "deterministic_checks_passed": true,
+      "has_final_answer": true,
+      "checks": [],
+      "rubric": [
+        {
+          "name": "The final response states the Prometheus datasource URL and access mode accurately.",
+          "weight": 30.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Response references verified datasource 'prometheus'."
+        }
+      ]
+    },
+    {
+      "trial_id": "list-services-traces__t7eSVPP",
+      "task_id": "list-services-traces",
+      "category": "tempo_query",
+      "status": "passed",
+      "score": 1.0,
+      "deterministic_checks_count": 0,
+      "deterministic_checks_passed": true,
+      "has_final_answer": true,
+      "checks": [],
+      "rubric": [
+        {
+          "name": "The final response names every service in the Source of truth as traced, and no service that is not in it.",
+          "weight": 20.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Identifies truth target ['api-gateway']."
+        },
+        {
+          "name": "The final response separates webapp and api-gateway from the backend services instead of presenting one flat undifferentiated list",
+          "weight": 10.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Response satisfies qualitative/format criterion."
+        }
+      ]
+    },
+    {
+      "trial_id": "logql-cache-refresh-peak-lag__YBW4K67",
+      "task_id": "logql-cache-refresh-peak-lag",
+      "category": "loki_query",
+      "status": "passed",
+      "score": 1.0,
+      "deterministic_checks_count": 0,
+      "deterministic_checks_passed": true,
+      "has_final_answer": true,
+      "checks": [],
+      "rubric": [
+        {
+          "name": "Peak cache refresh lag from Loki warning logs matches the unwrapped log value over the last 12h",
+          "weight": 35.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Numeric value matches truth 530.0 (answer: 530.0)."
+        },
+        {
+          "name": "Peak stale key count from Loki warning logs matches the unwrapped log value over the last 12h",
+          "weight": 35.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Numeric value matches truth 889.0 (answer: 889.0)."
+        },
+        {
+          "name": "The final response identifies `auth-cache-refresh` as one recurring background job rather than a mixed bag of unrelated warnings",
+          "weight": 10.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Matched all required identifiers: ['auth-cache-refresh']."
+        },
+        {
+          "name": "The final response names `user-service` and reports both the peak lag and the associated stale-key scale as separate values",
+          "weight": 10.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Matched all required identifiers: ['user-service']."
+        }
+      ]
+    },
+    {
+      "trial_id": "logql-deployment-rollout-events__DMUnShv",
+      "task_id": "logql-deployment-rollout-events",
+      "category": "loki_query",
+      "status": "passed",
+      "score": 1.0,
+      "deterministic_checks_count": 0,
+      "deterministic_checks_passed": true,
+      "has_final_answer": true,
+      "checks": [],
+      "rubric": [
+        {
+          "name": "The final response states Count of v2.5.0 deployment log lines accurately.",
+          "weight": 45.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Numeric value matches truth 3.0 (answer: 3.0)."
+        },
+        {
+          "name": "The final response names every service that logged a v2.5.0 deployment in the Source of truth, and no other",
+          "weight": 30.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Identifies truth target ['order-service']."
+        },
+        {
+          "name": "The response includes the approximate deployment time, or a close relative time, tied to the rollout itself rather than only the search window",
+          "weight": 20.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Response satisfies qualitative/format criterion."
+        }
+      ]
+    },
+    {
+      "trial_id": "promql-burn-rate-assessment__3TNC2T4",
+      "task_id": "promql-burn-rate-assessment",
+      "category": "prometheus_query",
+      "status": "failed",
+      "score": 0.247525,
+      "deterministic_checks_count": 0,
+      "deterministic_checks_passed": true,
+      "has_final_answer": true,
+      "checks": [],
+      "rubric": [
+        {
+          "name": "The final response states payment-service recent 5xx share accurately.",
+          "weight": 38.0,
+          "score": 0.0,
+          "outcome": "wrong",
+          "explanation": "No answer number matches truth [0.090909] (is_count=False)."
+        },
+        {
+          "name": "The final response states payment-service 5xx share offset 6h accurately.",
+          "weight": 38.0,
+          "score": 0.0,
+          "outcome": "wrong",
+          "explanation": "No answer number matches truth [0.044776] (is_count=False)."
+        },
+        {
+          "name": "The final response gives both the recent-window and the ~6h-earlier-window payment-service error picture with numbers, percentages, or explicit low/high wording that aligns with those two windows - not only one of them",
+          "weight": 15.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Response satisfies qualitative/format criterion."
+        },
+        {
+          "name": "The final response states whether things look still bad, improved/settled, or about the same when comparing those two views",
+          "weight": 10.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Response satisfies qualitative/format criterion."
+        }
+      ]
+    },
+    {
+      "trial_id": "promql-cache-lag-vs-user-latency__BYhgKaH",
+      "task_id": "promql-cache-lag-vs-user-latency",
+      "category": "prometheus_query",
+      "status": "passed",
+      "score": 1.0,
+      "deterministic_checks_count": 0,
+      "deterministic_checks_passed": true,
+      "has_final_answer": true,
+      "checks": [],
+      "rubric": [
+        {
+          "name": "The final response states the peak cache refresh lag accurately.",
+          "weight": 30.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Numeric value matches truth 530.0 (answer: 530.0)."
+        },
+        {
+          "name": "The final response states the peak user-service p95 latency.",
+          "weight": 35.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Numeric value matches truth 10.0 (answer: 10.0)."
+        },
+        {
+          "name": "The final response states Current cache refresh lag accurately.",
+          "weight": 15.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Numeric value matches truth 0.0 (answer: 0.0)."
+        },
+        {
+          "name": "The final response correctly states whether both signals are back near normal by the end of the window, or whether one still remains elevated",
+          "weight": 10.0,
+          "score": 1.0,
+          "outcome": "pass",
+          "explanation": "Response satisfies qualitative/format criterion."
+        }
+      ]
+    },
+    {
+      "trial_id": "trace-error-analysis__snECAqd",
+      "task_id": "trace-error-analysis",
+      "category": "tempo_query",
+      "status": "failed",
+      "score": 0.0,
+      "deterministic_checks_count": 1,
+      "deterministic_checks_passed": false,
+      "has_final_answer": true,
+      "checks": [
+        {
+          "name": "The final response cites an errored trace by its full ID",
+          "weight": 10.0,
+          "score": 0.0,
+          "outcome": "wrong",
+          "explanation": "The final response cites no full trace ID."
+        }
+      ],
+      "rubric": [
+        {
+          "name": "The final response correctly states that failed or errored traces are visible in Tempo over the requested window",
+          "weight": 25.0,
+          "score": 0.0,
+          "outcome": "wrong",
+          "explanation": "Response could not be verified against query truth."
+        },
+        {
+          "name": "The final response names the services that look bad, and they are ones whose spans have error status in the Source of truth; it does not present webapp or api-gateway spans as the failing ones",
+          "weight": 25.0,
+          "score": 0.0,
+          "outcome": "wrong",
+          "explanation": "Response could not be verified against query truth."
+        },
+        {
+          "name": "Each span or service the final response says fails in its example error trace has a span with error status there in the Source of truth",
+          "weight": 20.0,
+          "score": 0.0,
+          "outcome": "wrong",
+          "explanation": "The final response cites no full trace ID, so a claim about its example trace earns nothing."
+        }
+      ]
+    }
+  ]
+}

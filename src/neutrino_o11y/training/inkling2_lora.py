@@ -738,6 +738,18 @@ def tokenize_masked_example(
     return list(full_ids), target_start
 
 
+def should_early_stop(
+    recent_losses: list[float],
+    min_train_loss: float | None,
+    window: int = 10,
+) -> bool:
+    """Return True when rolling mean of last `window` train losses <= `min_train_loss`."""
+    if min_train_loss is None or len(recent_losses) < window:
+        return False
+    tail = recent_losses[-window:]
+    return (sum(tail) / len(tail)) <= float(min_train_loss)
+
+
 def train_inkling2_lora(
     model_id: str,
     train_jsonl: Path,
@@ -751,6 +763,9 @@ def train_inkling2_lora(
     lr: float = 3e-5,
     min_lr: float | None = None,
     warmup_steps: int | None = None,
+    weight_decay: float = 0.01,
+    min_train_loss: float | None = None,
+    early_stop_window: int = 10,
     steps: int = 80,
     grad_accum: int = 4,
     max_seq_length: int = 1536,
@@ -811,7 +826,7 @@ def train_inkling2_lora(
         ],
         [warmup],
     )
-    optimizer = optim.AdamW(learning_rate=sched, weight_decay=0.01)
+    optimizer = optim.AdamW(learning_rate=sched, weight_decay=float(weight_decay))
 
     def _loss_fn(model: nn.Module, inp: mx.array, t_start: int) -> mx.array:
         loss, _ = chunked_masked_ce_loss(model, inp, t_start, use_checkpoint=use_checkpoint)
@@ -843,6 +858,9 @@ def train_inkling2_lora(
 
     t0 = time.monotonic()
     idx_cursor = 0
+    recent_train_losses: list[float] = []
+    early_stopped_at: int | None = None
+    best_step = 0
     lm.train()
     with patch_inkling2_for_training():
         for step in range(1, steps + 1):
@@ -874,6 +892,7 @@ def train_inkling2_lora(
             mx.clear_cache()
 
             avg_loss = round(step_loss / grad_accum, 4)
+            recent_train_losses.append(avg_loss)
             peak_gb = round(mx.get_peak_memory() / (1024**3), 3)
             if step <= 5 or step % 5 == 0 or step == steps:
                 elapsed = round(time.monotonic() - t0, 1)
@@ -890,7 +909,25 @@ def train_inkling2_lora(
                 print(f"step {step:3d}/{steps} | val_loss={vloss:.4f} (best={best_val:.4f})", flush=True)
                 if vloss <= best_val:
                     best_val = vloss
+                    best_step = step
                     best_weights = tree_map(lambda a: mx.array(a), lm.trainable_parameters())
+
+            if should_early_stop(recent_train_losses, min_train_loss, window=early_stop_window):
+                early_stopped_at = step
+                rolling = sum(recent_train_losses[-early_stop_window:]) / early_stop_window
+                print(
+                    f"EARLY STOP at step {step}: rolling_{early_stop_window}_train_loss={rolling:.4f} <= {min_train_loss}",
+                    flush=True,
+                )
+                if step % eval_every != 0 and step != steps:
+                    vloss = _eval_val()
+                    val_curve.append({"step": step, "val_loss": vloss})
+                    print(f"step {step:3d}/{steps} | final_val_loss={vloss:.4f} (best={best_val:.4f})", flush=True)
+                    if vloss <= best_val:
+                        best_val = vloss
+                        best_step = step
+                        best_weights = tree_map(lambda a: mx.array(a), lm.trainable_parameters())
+                break
 
     # Restore best-val checkpoint before saving
     lm.update(best_weights)
@@ -903,6 +940,11 @@ def train_inkling2_lora(
         "load_seconds": load_secs,
         "lora_meta": lora_meta,
         "steps": steps,
+        "steps_completed": early_stopped_at or steps,
+        "early_stopped_at": early_stopped_at,
+        "best_step": best_step,
+        "weight_decay": float(weight_decay),
+        "min_train_loss": min_train_loss,
         "grad_accum": grad_accum,
         "lr": lr,
         "max_seq_length": max_seq_length,
@@ -936,6 +978,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--lr", type=float, default=3e-5)
     parser.add_argument("--min-lr", type=float, default=None)
     parser.add_argument("--warmup-steps", type=int, default=None)
+    parser.add_argument("--weight-decay", type=float, default=0.01)
+    parser.add_argument("--min-train-loss", type=float, default=None)
+    parser.add_argument("--early-stop-window", type=int, default=10)
     parser.add_argument("--steps", type=int, default=80)
     parser.add_argument("--grad-accum", type=int, default=4)
     parser.add_argument("--max-seq-length", type=int, default=1536)
@@ -972,6 +1017,9 @@ def main(argv: list[str] | None = None) -> int:
         lr=args.lr,
         min_lr=args.min_lr,
         warmup_steps=args.warmup_steps,
+        weight_decay=args.weight_decay,
+        min_train_loss=args.min_train_loss,
+        early_stop_window=args.early_stop_window,
         steps=args.steps,
         grad_accum=args.grad_accum,
         max_seq_length=args.max_seq_length,

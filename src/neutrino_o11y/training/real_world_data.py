@@ -550,6 +550,158 @@ def describe_traceql(expr: str) -> str:
     return f"Write a valid TraceQL query using {feat_txt}."
 
 
+CNCF_EXACT_NUM_SERVICES = (
+    ("coredns", "kube-system", "dns"),
+    ("ingress-nginx", "ingress-nginx", "http"),
+    ("cert-manager", "cert-manager", "webhook"),
+    ("argo-cd", "argocd", "sync"),
+    ("envoy-edge", "envoy-gateway", "proxy"),
+    ("thanos-query", "monitoring", "promql"),
+    ("harbor-core", "harbor", "registry"),
+    ("velero-worker", "velero", "backup"),
+    ("flux-controller", "flux-system", "reconcile"),
+    ("jaeger-collector", "tracing", "otlp"),
+    ("promtail-agent", "logging", "ship"),
+    ("kafka-connect", "streaming", "connector"),
+    ("postgres-exporter", "db-ops", "scrape"),
+    ("etcd-events", "kube-system", "raft"),
+    ("istio-pilot", "istio-system", "xds"),
+    ("external-dns", "kube-system", "records"),
+)
+
+
+def build_exact_number_grounding_traces(count: int = 900, seed: int = 2026) -> list[dict[str, Any]]:
+    """Build concise multi-turn Loki/PromQL/TraceQL traces teaching exact-number reporting & stopping.
+
+    Directly targets Wave 8's measured live failure mode: passing deterministic checks
+    but omitting exact numeric counts/peaks/rates or issuing redundant extra tool calls.
+    Uses ONLY disjoint CNCF services (0 overlap with local eval or `grafana/o11y-bench`).
+    """
+    rng = random.Random(seed)
+    tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": "query_loki_logs",
+                "description": "Execute a LogQL query against a Loki datasource.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"datasourceUid": {"type": "string"}, "logql": {"type": "string"}},
+                    "required": ["datasourceUid", "logql"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "query_prometheus",
+                "description": "Execute a PromQL query against a Prometheus datasource.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"datasourceUid": {"type": "string"}, "expr": {"type": "string"}},
+                    "required": ["datasourceUid", "expr"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "search_traces",
+                "description": "Search Tempo traces using TraceQL.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"datasourceUid": {"type": "string"}, "query": {"type": "string"}},
+                    "required": ["datasourceUid", "query"],
+                },
+            },
+        },
+    ]
+    out: list[dict[str, Any]] = []
+    for i in range(count):
+        svc, ns, comp = rng.choice(CNCF_EXACT_NUM_SERVICES)
+        kind = i % 3
+        win = rng.choice(["5m", "15m", "30m", "1h"])
+        if kind == 0:
+            # Loki exact integer count / peak / breakdown
+            sub = (i // 3) % 3
+            ds = rng.choice(["loki-cncf-a", "loki-ops-west", "logs-platform"])
+            if sub == 0:
+                total = rng.randint(3, 19500)
+                q = f'sum(count_over_time({{service_name="{svc}", namespace="{ns}"}} |= "error" [{win}]))'
+                user = f"How many error log lines did `{svc}` emit in `{ns}` over `{win}` on Loki `{ds}`? Report the exact count and stop."
+                payload = {"resultType": "vector", "result": [{"metric": {}, "value": [1752000000, str(total)]}]}
+                answer = f"Exact count: **{total}** error log lines from `{svc}` (`{ns}`) over `{win}` using `{q}`."
+            elif sub == 1:
+                c_err = rng.randint(5, 1400)
+                c_warn = rng.randint(10, 2600)
+                q = f'sum by (level) (count_over_time({{app="{svc}"}} | json [{win}]))'
+                user = f"Break down log counts by `level` for `{svc}` over `{win}` in `{ds}`. Cite the exact integers for each level."
+                payload = {
+                    "resultType": "vector",
+                    "result": [
+                        {"metric": {"level": "error"}, "value": [1752000000, str(c_err)]},
+                        {"metric": {"level": "warn"}, "value": [1752000000, str(c_warn)]},
+                    ],
+                }
+                answer = f"`{svc}` log counts over `{win}` (`{q}`): `error` = **{c_err}**, `warn` = **{c_warn}** (total = **{c_err + c_warn}**)."
+            else:
+                peak_ms = round(rng.uniform(120.5, 4820.7), 1)
+                distinct_pods = rng.randint(2, 9)
+                q = f'max(max_over_time({{service_name="{svc}"}} | logfmt | unwrap duration_ms [{win}]))'
+                user = f"Find the exact peak `duration_ms` logged by `{svc}` over `{win}` on `{ds}`."
+                payload = {"resultType": "vector", "result": [{"metric": {"pods": str(distinct_pods)}, "value": [1752000000, str(peak_ms)]}]}
+                answer = f"Peak `duration_ms` for `{svc}` over `{win}` is **{peak_ms} ms** across **{distinct_pods}** pods (`{q}`)."
+            tc = {"id": f"call_ex_{i}", "type": "function", "function": {"name": "query_loki_logs", "arguments": {"datasourceUid": ds, "logql": q}}}
+            tname = "query_loki_logs"
+        elif kind == 1:
+            # PromQL exact float / integer reporting + immediate stop
+            ds = rng.choice(["prom-cncf-a", "prom-ops-west"])
+            val = round(rng.uniform(0.15, 98.42), 2)
+            metric = f"{svc.replace('-', '_')}_ops_total"
+            q = f'sum(rate({metric}{{namespace="{ns}"}}[{win}]))'
+            user = f"What is the exact `{win}` operation rate for `{svc}` (`{ns}`) in `{ds}`? Answer concisely with the exact number."
+            payload = {"resultType": "vector", "result": [{"metric": {}, "value": [1752000000, str(val)]}]}
+            answer = f"Exact `{win}` operation rate for `{svc}` (`{ns}`): **{val} ops/s** (`{q}`)."
+            tc = {"id": f"call_ex_{i}", "type": "function", "function": {"name": "query_prometheus", "arguments": {"datasourceUid": ds, "expr": q}}}
+            tname = "query_prometheus"
+        else:
+            # TraceQL exact trace count + max duration + immediate stop
+            ds = rng.choice(["tempo-cncf-a", "tempo-ops-west"])
+            n_tr = rng.randint(1, 24)
+            dur_ms = rng.randint(210, 4200)
+            tid = f"tr-{comp}-{i:04x}"
+            q = f'{{resource.service.name="{svc}" && status=error}}'
+            user = f"How many error traces exist for `{svc}` in Tempo `{ds}`, and what is the slowest trace ID and duration?"
+            payload = {"total": n_tr, "traces": [{"traceID": tid, "rootServiceName": svc, "durationMs": dur_ms, "status": "ERROR"}]}
+            answer = f"Found **{n_tr}** error traces for `{svc}` (`{q}`). Slowest returned trace: `{tid}` (**{dur_ms} ms**)."
+            tc = {"id": f"call_ex_{i}", "type": "function", "function": {"name": "search_traces", "arguments": {"datasourceUid": ds, "query": q}}}
+            tname = "search_traces"
+
+        out.append(
+            {
+                "id": f"ext-exact-num-{i:04d}",
+                "source": "cncf-exact-number-grounding",
+                "license": "apache-2.0",
+                "task_category": "exact_number_grounding",
+                "tools": tools,
+                "messages": [
+                    {
+                        "role": "system",
+                        "content": (
+                            "You are a concise cloud-native observability SRE assistant. Once a tool returns the answer, "
+                            "stop calling tools immediately and cite the exact integer/float numbers verbatim in 1-2 sentences."
+                        ),
+                    },
+                    {"role": "user", "content": user},
+                    {"role": "assistant", "content": "", "tool_calls": [tc]},
+                    {"role": "tool", "name": tname, "content": json.dumps(payload, separators=(",", ":"))},
+                    {"role": "assistant", "content": answer},
+                ],
+            }
+        )
+    return out
+
+
 def build_real_world_dataset(
     raw_dir: Path,
     output_dir: Path,

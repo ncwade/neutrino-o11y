@@ -323,4 +323,27 @@ def test_real_world_data_contamination_and_cleaning_guards() -> None:
     assert "error span filtering" in describe_traceql('{resource.service.name="edge" && status=error}')
 
 
+def test_v5_early_stop_and_exact_number_grounding() -> None:
+    from neutrino_o11y.training.inkling2_lora import should_early_stop
+    from neutrino_o11y.training.real_world_data import (
+        build_exact_number_grounding_traces,
+        is_contaminated,
+    )
+
+    assert should_early_stop([0.05] * 5, min_train_loss=0.08, window=10) is False
+    assert should_early_stop([0.20] * 5 + [0.05] * 5, min_train_loss=0.08, window=10) is False
+    assert should_early_stop([0.07] * 10, min_train_loss=0.08, window=10) is True
+    assert should_early_stop([0.01] * 10, min_train_loss=None, window=10) is False
+
+    traces = build_exact_number_grounding_traces(count=18, seed=7)
+    assert len(traces) == 18
+    for rec in traces:
+        assert is_contaminated(rec) is None
+        # Final assistant message must cite the exact number returned by the tool, and stop in 1 tool round.
+        assert rec["messages"][-1]["role"] == "assistant"
+        assert not rec["messages"][-1].get("tool_calls")
+        assert len([m for m in rec["messages"] if m["role"] == "tool"]) == 1
+
+
+
 

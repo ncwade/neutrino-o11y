@@ -255,6 +255,13 @@ def test_inkling2_lora_helpers_and_fadapt_module_guard() -> None:
     assert meta["trainable_tensors"] == 8
     assert meta["scale"] == pytest.approx(2.0)
 
+    # Verify all 8 FADAPT01 modules (incl. r_proj, mlp_gate, mlp_resid) attach and emit canonical keys
+    from neutrino_o11y.training.inkling2_lora import ALL_FADAPT_MODULES, run_synthetic_preflight
+    pf = run_synthetic_preflight()
+    assert pf["status"] == "ok"
+    assert pf["nonzero_grad_tensors"] == pf["trainable_tensors"]
+    assert pf["attached_pairs"] == len(ALL_FADAPT_MODULES) * 6
+
 
 def test_real_world_data_contamination_and_cleaning_guards() -> None:
     from neutrino_o11y.training.real_world_data import (
@@ -308,5 +315,12 @@ def test_real_world_data_contamination_and_cleaning_guards() -> None:
     # Fermion §4.1 license block enforced
     with pytest.raises(ValueError, match="LICENSE VIOLATION"):
         is_contaminated({"id": "x5", "source": "neutrino-2", "messages": []})
+
+    # LogQL / TraceQL prompt descriptor helpers
+    from neutrino_o11y.training.real_world_data import describe_logql, describe_traceql
+
+    assert "JSON log parsing" in describe_logql('{job="nginx"} | json |= "error"')
+    assert "error span filtering" in describe_traceql('{resource.service.name="edge" && status=error}')
+
 
 

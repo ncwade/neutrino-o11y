@@ -485,6 +485,71 @@ def parse_hermes_fc(json_path: Path, max_samples: int = 500, seed: int = 42) -> 
     return out
 
 
+def describe_logql(expr: str) -> str:
+    """Create a concise, accurate natural-language prompt describing a real LogQL query."""
+    features = []
+    if "| json" in expr:
+        features.append("JSON log parsing")
+    if "| logfmt" in expr:
+        features.append("logfmt parsing")
+    if "| regexp" in expr:
+        features.append("regexp field extraction")
+    if "| unwrap" in expr:
+        features.append("metric unwrap")
+    if "|=" in expr:
+        features.append("exact line filtering")
+    if "|~" in expr:
+        features.append("regex line filtering")
+    if "count_over_time" in expr:
+        features.append("count_over_time aggregation")
+    if re.search(r"\brate\s*\(", expr):
+        features.append("rate calculation")
+    if "sum by" in expr:
+        features.append("grouped sum")
+    if "bytes_over_time" in expr or "bytes_rate" in expr:
+        features.append("byte volume metric")
+    if "line_format" in expr:
+        features.append("line_format templating")
+    labels = re.findall(r'([a-zA-Z_][a-zA-Z0-9_]*)\s*=~?\s*"([^"]{1,40})"', expr[:120])
+    lbl_desc = ", ".join(f'{k}="{v}"' for k, v in labels[:3])
+    feat_txt = ", ".join(features) if features else "stream selection"
+    if lbl_desc:
+        return f"Write a valid LogQL query using {feat_txt} matching {lbl_desc}."
+    return f"Write a valid LogQL query demonstrating {feat_txt}."
+
+
+def describe_traceql(expr: str) -> str:
+    """Create a concise natural-language prompt describing a real TraceQL query."""
+    features = []
+    if "status=error" in expr or "status = error" in expr:
+        features.append("error span filtering (status=error)")
+    if "duration" in expr:
+        features.append("duration threshold filtering")
+    if ">>" in expr:
+        features.append("descendant structural operator (>>)")
+    elif ">" in expr and not re.search(r"duration\s*>", expr):
+        features.append("child structural operator (>)")
+    if "&&" in expr:
+        features.append("compound boolean conditions (&&)")
+    if "||" in expr:
+        features.append("OR conditions (||)")
+    if "resource.service.name" in expr:
+        features.append("service scoping (resource.service.name)")
+    if "select(" in expr:
+        features.append("select() field projection")
+    if "count(" in expr or "rate(" in expr or "quantile_over_time" in expr:
+        features.append("TraceQL metrics aggregation")
+    if "by(" in expr:
+        features.append("grouping by attribute")
+    if "span." in expr or ".http." in expr or ".db." in expr:
+        features.append("span attribute filtering")
+    feat_txt = ", ".join(features) if features else "spanset selection"
+    svcs = re.findall(r'resource\.service\.name\s*=\s*"([^"]{1,40})"', expr)
+    if svcs:
+        return f"Write a valid TraceQL query for service `{svcs[0]}` using {feat_txt}."
+    return f"Write a valid TraceQL query using {feat_txt}."
+
+
 def build_real_world_dataset(
     raw_dir: Path,
     output_dir: Path,

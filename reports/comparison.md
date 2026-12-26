@@ -1,12 +1,15 @@
-# Head-to-Head Local Observability Benchmark Comparison (Waves 1–5)
+# Head-to-Head Local Observability Benchmark Comparison (Waves 1–6)
 
 All runs executed **sequentially** on the same machine (**Apple M3 Pro, 36 GB unified RAM, macOS 27.2.1**), **zero external API keys, zero LLM-as-a-judge**:
 
-- **Live Docker `grafana/o11y-bench` v1.1 (Wave 5, stratified 18-task subset)**: see [o11y_bench_v1_1_comparison.md](o11y_bench_v1_1_comparison.md) for full details and [perf_analysis.md](perf_analysis.md) for profiling breakdown.
+- **Live Docker `grafana/o11y-bench` v1.1 (Waves 5–6, stratified 18-task subset)**: see [o11y_bench_v1_1_comparison.md](o11y_bench_v1_1_comparison.md) for the full 5-way table and [perf_analysis.md](perf_analysis.md) for profiling breakdown.
   - **`O11y-1 Flash`** (cloud ref, 54t, k=3): **`94.4%` Pass@1 (51/54)**, **`0.9773` local reward** (official Claude Haiku 5.5: **`94.4%` / `0.9721`**; full 64-task official: **`81.2%` Pass^3 [52/64], `0.9721` reward**).
-  - **`Neutrino-2 + v2-fadapt s=0.25`** (4.84 GB + 2.19 MB, RAG=off): **`55.6%` Pass@1 (10/18)**, **`0.7403` Mean Reward**, **`77.8%` Det Checks**, **`100%` `grafana_api`**, **`66.7%` `investigation` / `loki_query` / `tempo_query`**, `178.0s/trial` (`2.03×` speedup, `0` intra-task KV resets, `0` 5xx).
-  - **`Neutrino-2 + KV-Safe RAG`** (4.84 GB): **`55.6%` Pass@1 (10/18)**, **`0.7296` Mean Reward**, **`77.8%` Det Checks**, **`100%` `grafana_api`**, **`66.7%` `prometheus_query` / `loki_query` / `tempo_query`**, **`143.7s/trial` (`2.51×` speedup, `227/227` OK & cached, `0` intra-task KV resets, `0` 5xx)**.
-- **Local deterministic eval suite (Waves 1–4)**: 24 text-only tasks (`split="eval"`, 6 categories × 4 tasks, **79 deterministic checks** total), `k=1`, `max_steps=8`, `temperature=0.0`.
+  - **`Neutrino-2 + v3-fadapt s=0.50 + KV-Safe RAG`** (4.84 GB + 49.98 MB, 24-layer `r=32`, 8/8 `FADAPT01` modules, 6,856 external examples): **`66.7%` Pass@1 (12/18)**, **`0.8628` Mean Reward (+0.1332 vs RAG!)**, **`88.9%` Det Checks (16/18)**, **`100%` `grafana_api` & `prometheus_query` (beats cloud `O11y-1 Flash`!)**, **`134.7s/trial` (`2.68×` speedup, `202/202` OK & cached, `0` intra-task KV resets)**.
+  - **`Neutrino-2 + v3-fadapt s=0.50`** (4.84 GB + 49.98 MB, RAG=off): **`66.7%` Pass@1 (12/18)**, **`0.7933` Mean Reward**, **`83.3%` Det Checks**, **`dashboarding = 33.3% (0.832)` (`3.1×` vs RAG!)**, **`prometheus_query = 100%`**, `150.8s/trial` (`2.40×`).
+  - **`Neutrino-2 + v2-fadapt s=0.25`** (4.84 GB + 2.19 MB, RAG=off): **`55.6%` Pass@1 (10/18)**, **`0.7403` Mean Reward**, **`77.8%` Det Checks**, `178.0s/trial` (`2.03×`).
+  - **`Neutrino-2 + KV-Safe RAG`** (4.84 GB): **`55.6%` Pass@1 (10/18)**, **`0.7296` Mean Reward**, **`77.8%` Det Checks**, `143.7s/trial` (`2.51×`).
+- **Local deterministic eval suite (Waves 1–4 & 6)**: 24 text-only tasks (`split="eval"`, 6 categories × 4 tasks, **79 deterministic checks** total), `k=1`, `max_steps=8`, `temperature=0.0`.
+  - **Wave 6 `v3` local 24-task**: `v3 s=0.50`: **`75.0%` (18/24), `71/79` checks (`89.9%`), `100%` err rec (`7/7`), `22.60s`**; `v3 s=0.25`: `75.0%`, `69/79` (`87.3%`), `21.64s`; `v3 s=0.50 + KV-Safe RAG`: `75.0%`, `68/79` (`86.1%`), **`23.96s` (`1.85×` faster RAG; `dashboards 75%`, solved `eval-promql-03`)**.
 - **Full unit + integration suite**: `.venv/bin/pytest -v` → **`47 passed`** (`format_re`: 11, `gateway`: 13, `grading`: 12, `integration`: 3, `training`: 8).
 - **Anti-leakage & anti-contamination audit**:
   - Wave 1 `data/synth_o11y/trajectories.jsonl` (720 rows): **0** schema errors, **0** eval ID/prompt/8-gram/term collisions across 41+ forbidden terms and 12 disjoint train services.

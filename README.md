@@ -6,19 +6,21 @@ Standalone container inspector & `.fadapt` converter tooling is also published s
 
 ## Headline Benchmark Results (Apple M3 Pro, 36 GB RAM, macOS 27.2.1)
 
-### Wave 5 — Live Docker `grafana/o11y-bench` v1.1 (Stratified 18-Task Subset, 3 × 6 Categories)
+### Waves 5–6 — Live Docker `grafana/o11y-bench` v1.1 (Stratified 18-Task Subset, 3 × 6 Categories)
 
-Scored against real ARM64 Grafana/Prometheus/Loki/Tempo/`mcp-grafana` Docker stacks using the calibrated zero-API-key `o11y_bench_local_judge.py` (**`93.2%` trial agreement / `97.4%` rubric agreement / `+0.0009` reward delta** on all 192 official `O11y-1 Flash` trials). Full analysis in [reports/o11y_bench_v1_1_comparison.md](reports/o11y_bench_v1_1_comparison.md) & [reports/perf_analysis.md](reports/perf_analysis.md).
+Scored against real ARM64 Grafana/Prometheus/Loki/Tempo/`mcp-grafana` Docker stacks using the calibrated zero-API-key `o11y_bench_local_judge.py` (**`93.2%` trial agreement / `97.4%` rubric agreement / `+0.0009` reward delta** on all 192 official `O11y-1 Flash` trials). Full 5-way analysis in [reports/o11y_bench_v1_1_comparison.md](reports/o11y_bench_v1_1_comparison.md) & [reports/perf_analysis.md](reports/perf_analysis.md).
 
-| System | Footprint | Pass@1 | Mean Reward | Det Checks | `grafana_api` | `investigation` | `loki_query` | `prometheus_query` | `tempo_query` | `dashboarding` | Avg Wall / Trial |
+| System | Footprint | Pass@1 | **Mean Reward** | **Det Checks** | `grafana_api` | `prometheus_query` | `tempo_query` | `investigation` | `dashboarding` | `loki_query` | Avg Wall / Trial |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **O11y-1 Flash** *(cloud ref, k=3, 54t)* | Proprietary cloud | **94.4%** (51/54) | **0.9773** *(off: 0.9721)* | **98.2%** | **100%** | **100%** | **100%** | **66.7%** | **66.7%** | **66.7%** | Cloud |
-| **Neutrino-2 + v2-fadapt s=0.25** *(RAG=off)* | **4.84 GB + 2.19 MB** | **55.6%** (10/18) | **0.7403** | **77.8%** | **100%** | **66.7%** | **66.7%** | 33.3% | **66.7%** | 0.0% *(0.499)* | 178.0s *(2.03×)* |
-| **Neutrino-2 + KV-Safe RAG** | **4.84 GB** | **55.6%** (10/18) | 0.7296 | **77.8%** | **100%** | 33.3% | **66.7%** | **66.7%** | **66.7%** | 0.0% *(0.267)* | **143.7s** *(2.51×)* |
+| **O11y-1 Flash** *(cloud ref, k=3, 54t)* | Proprietary cloud | **94.4%** (51/54) | **0.9773** *(off: 0.9721)* | **98.2%** | **100%** | 66.7% | **66.7%** | **100%** | **66.7%** | **100%** | Cloud |
+| **Neutrino-2 + v3-fadapt s=0.50 + KV-Safe RAG** | **4.84 GB + 49.98 MB** | **66.7%** (12/18) | **0.8628** *(+0.1332)* | **88.9%** | **100%** | **100%** | **66.7%** *(0.923)* | **66.7%** *(0.882)* | **33.3%** *(0.774)* | 33.3% | **134.7s** *(2.68×)* |
+| **Neutrino-2 + v3-fadapt s=0.50** *(RAG=off)* | **4.84 GB + 49.98 MB** | **66.7%** (12/18) | 0.7933 | 83.3% | **100%** | **100%** | **66.7%** *(0.667)* | **66.7%** *(0.765)* | **33.3%** *(0.832)* | 33.3% | 150.8s *(2.40×)* |
+| **Neutrino-2 + v2-fadapt s=0.25** *(RAG=off)* | 4.84 GB + 2.19 MB | 55.6% (10/18) | 0.7403 | 77.8% | **100%** | 33.3% | **66.7%** *(0.872)* | **66.7%** *(0.765)* | 0.0% *(0.499)* | **66.7%** | 178.0s *(2.03×)* |
+| **Neutrino-2 + KV-Safe RAG** | 4.84 GB | 55.6% (10/18) | 0.7296 | 77.8% | **100%** | 66.7% | **66.7%** *(0.872)* | 33.3% *(0.648)* | 0.0% *(0.267)* | **66.7%** | 143.7s *(2.51×)* |
 
-### Waves 1–4 — Local Deterministic Suite (24 Tasks, 79 Checks)
+### Waves 1–4 & 6 — Local Deterministic Suite (24 Tasks, 79 Checks)
 
-24 text-only eval tasks across 6 categories (`promql`, `logql`, `traceql`, `dashboards`, `incident_rca`, `error_recovery`), **79 deterministic checks**, `k=1`, `max_steps=8`, `temperature=0.0`. Full Wave 1–5 analysis in [reports/comparison.md](reports/comparison.md).
+24 text-only eval tasks across 6 categories (`promql`, `logql`, `traceql`, `dashboards`, `incident_rca`, `error_recovery`), **79 deterministic checks**, `k=1`, `max_steps=8`, `temperature=0.0`. Full Wave 1–6 analysis in [reports/comparison.md](reports/comparison.md).
 
 ### Wave 4 — Blind-OOD External Real-World `v2` `.fadapt` (`--max-tokens 2048`, 0% procedural MCP templates)
 

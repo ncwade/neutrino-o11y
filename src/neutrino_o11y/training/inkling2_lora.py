@@ -38,9 +38,145 @@ import mlx.optimizers as optim
 from mlx.utils import tree_flatten, tree_map, tree_unflatten
 
 DEFAULT_TARGET_MODULES = ("q_proj", "k_proj", "v_proj", "o_proj", "gate_proj")
-FADAPT_COMPATIBLE_MODULES = frozenset(
-    {"q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "r_proj"}
+ALL_FADAPT_MODULES = (
+    "q_proj",
+    "k_proj",
+    "v_proj",
+    "o_proj",
+    "gate_proj",
+    "r_proj",
+    "mlp_gate",
+    "mlp_resid",
 )
+FADAPT_COMPATIBLE_MODULES = frozenset(ALL_FADAPT_MODULES)
+ATTN_LORA_MODULES = frozenset({"q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "r_proj"})
+
+
+class LoRAProjectionDelta(nn.Module):
+    """Standalone low-rank delta `scale * ((x @ lora_a) @ lora_b)` matching MLX LoRALinear layout.
+
+    - `lora_a`: `[in_dims, r]`
+    - `lora_b`: `[r, out_dims]` (zero-initialized so initial delta is identically 0)
+    """
+
+    def __init__(
+        self,
+        in_dims: int,
+        out_dims: int,
+        r: int = 8,
+        scale: float = 2.0,
+        dtype: mx.Dtype = mx.bfloat16,
+    ) -> None:
+        super().__init__()
+        self.scale = float(scale)
+        init_scale = 1.0 / math.sqrt(in_dims)
+        self.lora_a = mx.random.uniform(low=-init_scale, high=init_scale, shape=(in_dims, r)).astype(dtype)
+        self.lora_b = mx.zeros((r, out_dims), dtype=dtype)
+
+    def __call__(self, x: mx.array) -> mx.array:
+        return (self.scale * ((x.astype(self.lora_a.dtype) @ self.lora_a) @ self.lora_b)).astype(x.dtype)
+
+
+def _route_with_lora(
+    x: mx.array,
+    weight: mx.array,
+    bias: mx.array,
+    top_k: int,
+    route_scale: float,
+    gate_lora: LoRAProjectionDelta | None,
+) -> tuple[mx.array, mx.array]:
+    """Exact Inkling2 `_route()` with optional pre-sigmoid `mlp_gate` LoRA logit delta (#130)."""
+    logits = x.astype(mx.float32) @ weight.astype(mx.float32).T
+    if gate_lora is not None:
+        logits = logits + gate_lora(x).astype(mx.float32)
+    scores = mx.sigmoid(logits)
+    indices = mx.argpartition(-(scores + bias), top_k - 1, axis=-1)[..., :top_k]
+    indices = mx.stop_gradient(indices)
+    weights = mx.take_along_axis(scores, indices, axis=-1)
+    weights = weights / (weights.sum(axis=-1, keepdims=True) + 1e-20) * route_scale
+    return indices, weights
+
+
+def _attach_mlp_hook_patches() -> None:
+    """Wrap SparseMoE.__call__ and DecoderLayer.__call__ once to honor optional `gate_lora`/`mlp_resid_lora`.
+
+    Verified exact math against `libfermion_n2.dylib` (#130):
+    - `mlp_gate` (`2304 -> 128`): added to router logits from `x_post_attn_norm` BEFORE sigmoid & top-k.
+    - `mlp_resid` (`2304 -> 2304`): added to `self.mlp(x_post_attn_norm)` IMMEDIATELY BEFORE `self.mlp_sconv(...)`.
+    """
+    from mlx_vlm.models.inkling2 import language as ink2_lang
+
+    if getattr(ink2_lang.SparseMoE, "_fadapt_patched", False):
+        return
+
+    orig_moe_call = ink2_lang.SparseMoE.__call__
+
+    def _moe_call(self, x, speculative_verify=False):
+        gate_lora = self.get("gate_lora")
+        if gate_lora is None:
+            return orig_moe_call(self, x, speculative_verify=speculative_verify)
+        indices, weights = _route_with_lora(
+            x,
+            self.gate_weight,
+            self.e_score_correction_bias,
+            self.top_k,
+            self.route_scale,
+            gate_lora,
+        )
+        out = self.switch_mlp(x, indices)
+        return ink2_lang._combine_routes(out, weights)
+
+    ink2_lang.SparseMoE.__call__ = _moe_call
+    ink2_lang.SparseMoE._fadapt_patched = True
+
+    orig_layer_call = ink2_lang.DecoderLayer.__call__
+
+    def _layer_call(self, x, blocks, cache=None, messages=None, speculative_verify=False):
+        resid_lora = self.get("mlp_resid_lora")
+        if resid_lora is None:
+            return orig_layer_call(self, x, blocks, cache=cache, messages=messages, speculative_verify=speculative_verify)
+        conv = cache[1] if cache is not None else None
+        mask = ink2_lang._cache_padding_mask(conv, x.shape[1])
+        mixed = self.attention_input(blocks, x) if self.attention_input is not None else x[..., None, :]
+        if self.is_sliding and messages is None:
+            attn = self.self_attn(self.input_layernorm(mixed[..., 0, :]).astype(x.dtype), cache=cache, conv_mask=mask)
+        else:
+            parts = [mixed[..., min(i, mixed.shape[-2] - 1), :] for i in range(3)]
+            if messages is not None:
+                parts = [
+                    self.controllers[name](part, messages[..., i, :])
+                    for i, (name, part) in enumerate(zip(("attn", "k", "v"), parts))
+                ]
+            norms = (
+                (self.input_layernorm,) * 3
+                if self.is_sliding
+                else (self.q_input_layernorm, self.k_input_layernorm, self.v_input_layernorm)
+            )
+            parts = [norm(part).astype(x.dtype) for norm, part in zip(norms, parts)]
+            attn = self.self_attn(*parts, cache=cache, conv_mask=mask)
+        residual = self.attn_sconv(
+            attn,
+            conv,
+            mask,
+            residual=None if self.is_block_boundary else x,
+            output_dtype=mx.float32,
+        )
+        if self.is_block_boundary:
+            blocks.append(x)
+        hidden = self.mlp_input(blocks, residual)[..., 0, :]
+        if messages is not None:
+            hidden = self.controllers["mlp"](hidden, messages[..., 3, :])
+        x_post_attn_norm = self.post_attention_layernorm(hidden).astype(x.dtype)
+        mlp_out = self.mlp(x_post_attn_norm, speculative_verify=speculative_verify)
+        # Exact placement (#130): add mlp_resid delta immediately BEFORE self.mlp_sconv(...)
+        mlp_out = mlp_out + resid_lora(x_post_attn_norm).astype(mlp_out.dtype)
+        out = self.mlp_sconv(mlp_out, conv, mask, residual=residual, output_dtype=x.dtype)
+        if conv is not None:
+            conv.advance(x.shape[1])
+        return out
+
+    ink2_lang.DecoderLayer.__call__ = _layer_call
+    ink2_lang.DecoderLayer._fadapt_patched = True
 
 
 def banded_additive_mask_differentiable(
@@ -122,18 +258,31 @@ def attach_fadapt_lora(
     num_layers = len(lm.model.layers)
     selected = list(range(num_layers)) if layer_ids is None else list(layer_ids)
 
+    use_mlp_hooks = any(m in ("mlp_gate", "mlp_resid") for m in target_modules)
+    if use_mlp_hooks:
+        _attach_mlp_hook_patches()
+
     attached = 0
     for idx in selected:
         layer = lm.model.layers[idx]
         for mod_name in target_modules:
-            base_lin = getattr(layer.self_attn, mod_name, None)
-            if base_lin is None:
-                continue
-            lora_lin = LoRALinear.from_base(base_lin, r=rank, dropout=dropout, scale=scale)
-            lora_lin.lora_a = lora_lin.lora_a.astype(lora_dtype)
-            lora_lin.lora_b = lora_lin.lora_b.astype(lora_dtype)
-            setattr(layer.self_attn, mod_name, lora_lin)
-            attached += 1
+            if mod_name in ATTN_LORA_MODULES:
+                base_lin = getattr(layer.self_attn, mod_name, None)
+                if base_lin is None:
+                    continue
+                lora_lin = LoRALinear.from_base(base_lin, r=rank, dropout=dropout, scale=scale)
+                lora_lin.lora_a = lora_lin.lora_a.astype(lora_dtype)
+                lora_lin.lora_b = lora_lin.lora_b.astype(lora_dtype)
+                setattr(layer.self_attn, mod_name, lora_lin)
+                attached += 1
+            elif mod_name == "mlp_gate":
+                n_experts, h_dim = layer.mlp.gate_weight.shape
+                layer.mlp.gate_lora = LoRAProjectionDelta(h_dim, n_experts, r=rank, scale=scale, dtype=lora_dtype)
+                attached += 1
+            elif mod_name == "mlp_resid":
+                h_dim = layer.mlp.gate_weight.shape[1]
+                layer.mlp_resid_lora = LoRAProjectionDelta(h_dim, h_dim, r=rank, scale=scale, dtype=lora_dtype)
+                attached += 1
 
     trainable = tree_flatten(lm.trainable_parameters())
     trainable_params = sum(p.size for _, p in trainable)
@@ -363,20 +512,26 @@ def run_synthetic_preflight() -> dict[str, Any]:
     diff_vs_metal = float(mx.max(mx.abs(logits_metal - logits_diff)).item())
     diff_vs_ck = float(mx.max(mx.abs(logits_diff - logits_ck)).item())
 
-    # 2. Backward VJP test with LoRA on all FADAPT01-compatible attention modules
+    # 2. Backward VJP test with LoRA on ALL 8 FADAPT01-compatible modules
     info = attach_fadapt_lora(
         lm,
-        target_modules=DEFAULT_TARGET_MODULES,
+        target_modules=ALL_FADAPT_MODULES,
         rank=8,
         alpha=16.0,
         dropout=0.0,
         lora_dtype=mx.bfloat16,
     )
-    # Set tiny non-zero lora_b so lora_a also receives gradients immediately
+    # Set tiny non-zero rel_proj and lora_b so r_proj and all lora_a tensors receive gradients
     for layer in lm.model.layers:
-        for mod_name in DEFAULT_TARGET_MODULES:
-            lora_lin = getattr(layer.self_attn, mod_name)
-            lora_lin.lora_b = (mx.random.normal(lora_lin.lora_b.shape) * 0.01).astype(mx.bfloat16)
+        layer.self_attn.rel_proj = (mx.random.normal(layer.self_attn.rel_proj.shape) * 0.05).astype(mx.bfloat16)
+        for mod_name in ALL_FADAPT_MODULES:
+            if mod_name in ATTN_LORA_MODULES:
+                lora_mod = getattr(layer.self_attn, mod_name)
+            elif mod_name == "mlp_gate":
+                lora_mod = layer.mlp.gate_lora
+            else:
+                lora_mod = layer.mlp_resid_lora
+            lora_mod.lora_b = (mx.random.normal(lora_mod.lora_b.shape) * 0.01).astype(mx.bfloat16)
     mx.eval(lm.trainable_parameters())
 
     x_long = mx.random.randint(0, 1000, (1, 48))
@@ -511,12 +666,13 @@ def save_mlx_lora_adapter(
 ) -> dict[str, Any]:
     """Save trainable LoRA tensors to `adapters.safetensors` + `adapter_config.json`."""
     output_dir.mkdir(parents=True, exist_ok=True)
-    # Prefix with `language_model.` to match mlx_vlm's canonical Inkling2 key convention.
+    # Prefix with `language_model.` and remap custom MLP hook keys to fadapt_tool's canonical aliases (#130).
     weights: dict[str, mx.array] = {}
     for k, v in tree_flatten(lm.trainable_parameters()):
         if not ("lora_a" in k or "lora_b" in k):
             continue
-        full_k = k if k.startswith("language_model.") else f"language_model.{k}"
+        mapped_k = k.replace(".mlp.gate_lora.", ".mlp.gate.").replace(".mlp_resid_lora.", ".mlp_resid.")
+        full_k = mapped_k if mapped_k.startswith("language_model.") else f"language_model.{mapped_k}"
         weights[full_k] = v
     mx.eval(weights)
     sf_path = output_dir / "adapters.safetensors"
@@ -593,10 +749,13 @@ def train_inkling2_lora(
     rank: int = 8,
     alpha: float = 16.0,
     lr: float = 3e-5,
+    min_lr: float | None = None,
+    warmup_steps: int | None = None,
     steps: int = 80,
     grad_accum: int = 4,
     max_seq_length: int = 1536,
     eval_every: int = 20,
+    val_samples: int = 16,
     seed: int = 42,
     use_checkpoint: bool = True,
 ) -> dict[str, Any]:
@@ -633,7 +792,7 @@ def train_inkling2_lora(
         return items
 
     train_data = _load_tok(train_jsonl)
-    valid_data = _load_tok(valid_jsonl)[:16]
+    valid_data = _load_tok(valid_jsonl)[:val_samples]
     if not train_data:
         raise ValueError(f"No training examples fit within max_seq_length={max_seq_length}")
     print(
@@ -642,12 +801,13 @@ def train_inkling2_lora(
         flush=True,
     )
 
-    # Cosine decay schedule with short warmup
-    warmup = max(5, steps // 10)
+    # Cosine decay schedule with configurable warmup & floor
+    warmup = warmup_steps if warmup_steps is not None else max(5, steps // 10)
+    lr_end = min_lr if min_lr is not None else (lr * 0.1)
     sched = optim.join_schedules(
         [
             optim.linear_schedule(lr * 0.1, lr, warmup),
-            optim.cosine_decay(lr, max(1, steps - warmup), lr * 0.1),
+            optim.cosine_decay(lr, max(1, steps - warmup), lr_end),
         ],
         [warmup],
     )
@@ -774,10 +934,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--rank", type=int, default=8)
     parser.add_argument("--alpha", type=float, default=16.0)
     parser.add_argument("--lr", type=float, default=3e-5)
+    parser.add_argument("--min-lr", type=float, default=None)
+    parser.add_argument("--warmup-steps", type=int, default=None)
     parser.add_argument("--steps", type=int, default=80)
     parser.add_argument("--grad-accum", type=int, default=4)
     parser.add_argument("--max-seq-length", type=int, default=1536)
     parser.add_argument("--eval-every", type=int, default=20)
+    parser.add_argument("--val-samples", type=int, default=16)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--no-checkpoint", action="store_true")
     args = parser.parse_args(argv)
@@ -807,10 +970,13 @@ def main(argv: list[str] | None = None) -> int:
         rank=args.rank,
         alpha=args.alpha,
         lr=args.lr,
+        min_lr=args.min_lr,
+        warmup_steps=args.warmup_steps,
         steps=args.steps,
         grad_accum=args.grad_accum,
         max_seq_length=args.max_seq_length,
         eval_every=args.eval_every,
+        val_samples=args.val_samples,
         seed=args.seed,
         use_checkpoint=not args.no_checkpoint,
     )

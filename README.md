@@ -6,9 +6,9 @@ Standalone container inspector & `.fadapt` converter tooling is also published s
 
 ## Headline Benchmark Results (Apple M3 Pro, 36 GB RAM, macOS 27.2.1)
 
-### Waves 5–6 & 8–12 — Live Docker `grafana/o11y-bench` v1.1 (Stratified 18-Task Subset, 3 × 6 Categories)
+### Waves 5–6 & 8–13 — Live Docker `grafana/o11y-bench` v1.1 (Stratified 18-Task Subset, 3 × 6 Categories)
 
-Scored against real ARM64 Grafana/Prometheus/Loki/Tempo/`mcp-grafana` Docker stacks using the calibrated zero-API-key `o11y_bench_local_judge.py` (**`93.2%` trial agreement / `97.4%` rubric agreement / `+0.0009` reward delta** on all 192 official `O11y-1 Flash` trials). Full 19-way analysis in [reports/o11y_bench_v1_1_comparison.md](reports/o11y_bench_v1_1_comparison.md) & [reports/perf_analysis.md](reports/perf_analysis.md).
+Scored against real ARM64 Grafana/Prometheus/Loki/Tempo/`mcp-grafana` Docker stacks using the calibrated zero-API-key `o11y_bench_local_judge.py` (**`93.2%` trial agreement / `97.4%` rubric agreement / `+0.0009` reward delta** on all 192 official `O11y-1 Flash` trials). Full 21-way analysis in [reports/o11y_bench_v1_1_comparison.md](reports/o11y_bench_v1_1_comparison.md) & [reports/perf_analysis.md](reports/perf_analysis.md).
 
 | System | Footprint | Pass@1 | **Mean Reward** | **Det Checks** | `grafana_api` | `prometheus_query` | `tempo_query` | `investigation` | `dashboarding` | `loki_query` | Avg Wall / Trial |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -19,6 +19,7 @@ Scored against real ARM64 Grafana/Prometheus/Loki/Tempo/`mcp-grafana` Docker sta
 | **Neutrino-2 + v5-r48 s=0.25 + KV-Safe RAG** *(#4, fastest RAG)* | 4.84 GB + 74.95 MB | 61.1% (11/18) | 0.8179 | 83.3% | **100%** | **100%** | 66.7% *(0.872)* | 33.3% *(0.766)* | **33.3%** *(0.774)* | 33.3% | 116.1s *(3.11×, 0 exc)* |
 | **Neutrino-2 + v3-fadapt s=0.50** *(RAG=off)* | 4.84 GB + 49.98 MB | **66.7%** (12/18) | 0.7933 | 83.3% | **100%** | **100%** | 66.7% *(0.667)* | **66.7%** *(0.765)* | **33.3%** *(0.832)* | 33.3% | 150.8s *(2.40×)* |
 | **Neutrino-2 + soup-svd64-norm1 (s=1.46) + RAG** *(W11 S1)* | 4.84 GB + 99.92 MB | 61.1% (11/18) | 0.7836 *(+0.0420)* | 83.3% | **100%** | **100%** | 66.7% *(0.872)* | **66.7%** *(0.765)* | **33.3%** *(0.801)* | 0.0% | 144.7s *(2.50×)* |
+| **Neutrino-2 + WARP v3v7 (50/50 r=32) + RAG** *(W13)* | **4.84 GB + 49.98 MB** | 61.1% (11/18) | 0.7807 | **88.9%** | **100%** | 66.7% *(0.749)* | **100%** *(1.000)* | **66.7%** *(0.765)* | **33.3%** *(0.832)* | 0.0% | 143.9s *(2.51×, 0 exc)* |
 | **Neutrino-2 + soup-svd64-norm1 (s=1.46, KB25) + RAG** *(W12 F1)* | 4.84 GB + 99.92 MB | 55.6% (10/18) | 0.7665 | 83.3% | **100%** | 66.7% *(0.749)* | **100%** *(1.000)* | **66.7%** *(0.882)* | 0.0% *(0.629)* | 0.0% | 126.3s *(2.86×, 0 exc)* |
 | **Neutrino-2 + soup-svd64 (50/30/20)** *(RAG=off, W10)* | 4.84 GB + 99.92 MB | 55.6% (10/18) | 0.7550 | 77.8% | **100%** | 66.7% *(0.930)* | 66.7% *(0.667)* | 33.3% *(0.549)* | 0.0% *(0.629)* | **66.7%** *(0.756)* | 151.5s *(2.38×)* |
 | **Neutrino-2 + soup-svd64 (50/30/20) + KV-Safe RAG** *(W10)* | 4.84 GB + 99.92 MB | 50.0% (9/18) | 0.7416 | 83.3% | **100%** | **100%** | 66.7% *(0.923)* | 33.3% *(0.648)* | 0.0% *(0.629)* | 0.0% | 177.2s *(2.04×, 0 exc)* |
@@ -26,6 +27,7 @@ Scored against real ARM64 Grafana/Prometheus/Loki/Tempo/`mcp-grafana` Docker sta
 | **Neutrino-2 + KV-Safe RAG** | 4.84 GB | 55.6% (10/18) | 0.7296 | 77.8% | **100%** | 66.7% | 66.7% *(0.872)* | 33.3% *(0.648)* | 0.0% *(0.267)* | **66.7%** | 143.7s *(2.51×)* |
 | **Neutrino-2 + v6-rft-dpo s=0.50 + RAG** *(W11 S3)* | 4.84 GB + 49.98 MB | 50.0% (9/18) | 0.7200 | 83.3% | **100%** | 33.3% *(0.745)* | 66.7% *(0.872)* | **66.7%** *(0.765)* | **33.3%** *(0.600)* | 0.0% | 139.4s *(2.59×, 0 exc)* |
 | **Neutrino-2 + v4-r128 s=0.50 + KV-Safe RAG** | 4.84 GB + 199.80 MB | 44.4% (8/18) | 0.7183 | 83.3% | **100%** | 33.3% | 33.3% *(0.538)* | 33.3% *(0.648)* | **33.3%** *(0.774)* | 33.3% | 147.7s *(2.45×)* |
+| **Neutrino-2 + WARP v3v7 (50/50 r=32)** *(RAG=off, W13)* | 4.84 GB + 49.98 MB | 50.0% (9/18) | 0.7079 | 72.2% | **100%** | **100%** | 33.3% *(0.538)* | 33.3% *(0.766)* | 0.0% *(0.536)* | 33.3% *(0.407)* | 127.5s *(2.83×, 0 exc)* |
 | **Neutrino-2 + v4-r128 s=0.50** *(RAG=off)* | 4.84 GB + 199.80 MB | 50.0% (9/18) | 0.7038 | 77.8% | **100%** | 66.7% | 33.3% *(0.538)* | **66.7%** *(0.765)* | **33.3%** *(0.832)* | 0.0% | 141.6s *(2.55×)* |
 | **Neutrino-2 + v5-r48 s=0.25** *(RAG=off)* | 4.84 GB + 74.95 MB | 50.0% (9/18) | 0.6541 | 72.2% | **100%** | 33.3% | 33.3% *(0.333)* | **66.7%** *(0.882)* | 0.0% *(0.397)* | **66.7%** | 137.2s *(2.63×)* |
 | **Neutrino-2 + v7-rft-dpo s=0.35** *(RAG=off, W12 F2)* | 4.84 GB + 49.98 MB | 38.9% (7/18) | 0.6376 | 77.8% | **100%** | 33.3% *(0.819)* | 33.3% *(0.538)* | 33.3% *(0.565)* | **33.3%** *(0.565)* | 0.0% | **107.9s** *(3.35×, 0 exc)* |

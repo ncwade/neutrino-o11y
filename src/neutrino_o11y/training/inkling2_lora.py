@@ -1118,6 +1118,73 @@ def train_inkling2_lora(
     return summary
 
 
+def probe_best_train_layers(
+    lm: nn.Module,
+    sample_ids: list[int],
+    sample_start: int,
+    *,
+    candidates: tuple[tuple[int, int], ...] = ((12, 23), (15, 23), (18, 23)),
+    max_peak_gb: float = 24.5,
+    max_step_seconds: float = 90.0,
+    use_checkpoint: bool = True,
+) -> tuple[list[int], list[dict[str, Any]]]:
+    """Probe deepest swap-free trainable layer range via 1 forward+backward pass (no weight update).
+
+    Freezes layers outside each candidate `[lo, hi]` range, times one worst-case
+    sequence backward pass, checks `peak_mem <= max_peak_gb` and `elapsed <= max_step_seconds`,
+    and falls back to the last candidate (`L18..L23`) if earlier candidates exceed budget.
+    """
+    arr = mx.array([sample_ids], dtype=mx.int32)
+    results: list[dict[str, Any]] = []
+    chosen: list[int] | None = None
+
+    def _probe_loss(model: nn.Module, inp: mx.array, t_start: int) -> mx.array:
+        _, mp, _ = sequence_target_logprob(model, inp, t_start, use_checkpoint=use_checkpoint)
+        return -mp
+
+    for lo, hi in candidates:
+        for idx, lyr in enumerate(lm.model.layers):
+            if lo <= idx <= hi:
+                lyr.unfreeze(keys=["lora_a", "lora_b"], recurse=True)
+            else:
+                lyr.freeze()
+        active_trainable = tree_flatten(lm.trainable_parameters())
+        active_params = sum(p.size for _, p in active_trainable)
+
+        mx.clear_cache()
+        mx.reset_peak_memory()
+        lm.train()
+        t0 = time.monotonic()
+        with patch_inkling2_for_training():
+            loss, grads = nn.value_and_grad(lm, _probe_loss)(lm, arr, sample_start)
+            mx.eval(loss, grads)
+        elapsed_s = round(time.monotonic() - t0, 2)
+        peak_gb = round(mx.get_peak_memory() / (1024**3), 3)
+        del grads, loss
+        mx.clear_cache()
+
+        ok = (peak_gb <= float(max_peak_gb)) and (elapsed_s < float(max_step_seconds))
+        rec = {
+            "range": [int(lo), int(hi)],
+            "trainable_tensors": len(active_trainable),
+            "trainable_params": int(active_params),
+            "seq_len": len(sample_ids),
+            "peak_mem_gb": peak_gb,
+            "step_seconds": elapsed_s,
+            "within_budget": ok,
+        }
+        results.append(rec)
+        print(f"  probe L{lo:02d}..L{hi:02d}: {json.dumps(rec)}", flush=True)
+        if ok and chosen is None:
+            chosen = list(range(int(lo), int(hi) + 1))
+            break
+
+    if chosen is None:
+        lo, hi = candidates[-1]
+        chosen = list(range(int(lo), int(hi) + 1))
+    return chosen, results
+
+
 def train_inkling2_rft_dpo(
     model_id: str,
     pairs_jsonl: Path,
@@ -1130,6 +1197,9 @@ def train_inkling2_rft_dpo(
     ref_cache_path: Path | None = None,
     layers: list[int] | None = None,
     train_layers: list[int] | None = None,
+    auto_probe_layers: bool = False,
+    probe_max_peak_gb: float = 24.5,
+    probe_max_step_seconds: float = 90.0,
     target_modules: tuple[str, ...] = ALL_FADAPT_MODULES,
     rank: int = 32,
     alpha: float = 64.0,
@@ -1246,6 +1316,40 @@ def train_inkling2_rft_dpo(
         f"sft_replay={len(sft_data)} (max_seq={max_seq_length})",
         flush=True,
     )
+
+    probe_results: list[dict[str, Any]] | None = None
+    if auto_probe_layers and train_layers is None:
+        # Pick longest tokenized training sequence for worst-case RAM & timing probe
+        longest_seq = max(
+            ((c_ids, c_start) for c_ids, c_start, _, _ in train_pairs),
+            key=lambda x: len(x[0]),
+        )
+        longest_rej = max(
+            ((r_ids, r_start) for _, _, r_ids, r_start in train_pairs),
+            key=lambda x: len(x[0]),
+        )
+        probe_ids, probe_start = longest_seq if len(longest_seq[0]) >= len(longest_rej[0]) else longest_rej
+        print(f"Probing deepest swap-free layer range on worst-case seq_len={len(probe_ids)}...", flush=True)
+        train_layers, probe_results = probe_best_train_layers(
+            lm,
+            probe_ids,
+            probe_start,
+            max_peak_gb=probe_max_peak_gb,
+            max_step_seconds=probe_max_step_seconds,
+            use_checkpoint=use_checkpoint,
+        )
+        tl_set = set(train_layers)
+        for idx, lyr in enumerate(lm.model.layers):
+            if idx in tl_set:
+                lyr.unfreeze(keys=["lora_a", "lora_b"], recurse=True)
+            else:
+                lyr.freeze()
+        active_trainable = tree_flatten(lm.trainable_parameters())
+        active_params = sum(p.size for _, p in active_trainable)
+        print(
+            f"Auto-selected train_layers={sorted(tl_set)} ({len(active_trainable)} tensors, {active_params:,} params)",
+            flush=True,
+        )
 
     # Precompute (or load cached) frozen reference mean log-probs ONCE (no second model copy in RAM!)
     # Runs in eval mode WITHOUT patch_inkling2_for_training() so it uses the fast fused Metal kernel.
@@ -1553,6 +1657,8 @@ def train_inkling2_rft_dpo(
         "load_seconds": load_secs,
         "ref_precompute_seconds": ref_secs,
         "lora_meta": lora_meta,
+        "train_layers": sorted(train_layers) if train_layers is not None else None,
+        "layer_probe_results": probe_results,
         "beta": float(beta),
         "sft_weight": float(sft_weight),
         "sft_every": int(sft_every),
@@ -1602,6 +1708,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--summary-json", type=Path, default=Path("artifacts/logs/inkling2-mini-o11y-summary.json"))
     parser.add_argument("--layers", type=str, default="", help="Optional layer range e.g. '6-23' or '0-23'.")
     parser.add_argument("--train-layers", type=str, default="", help="Optional subset of attached layers to optimize in rft_dpo mode (e.g. '18-23').")
+    parser.add_argument("--auto-probe-layers", action="store_true", help="Auto-select deepest swap-free range among L12-23 / L15-23 / L18-23.")
+    parser.add_argument("--probe-max-peak-gb", type=float, default=24.5)
+    parser.add_argument("--probe-max-step-seconds", type=float, default=90.0)
     parser.add_argument("--modules", type=str, default="q_proj,k_proj,v_proj,o_proj,gate_proj")
     parser.add_argument("--rank", type=int, default=8)
     parser.add_argument("--alpha", type=float, default=16.0)
@@ -1654,6 +1763,9 @@ def main(argv: list[str] | None = None) -> int:
             ref_cache_path=args.ref_cache,
             layers=layer_ids,
             train_layers=train_layer_ids,
+            auto_probe_layers=args.auto_probe_layers,
+            probe_max_peak_gb=args.probe_max_peak_gb,
+            probe_max_step_seconds=args.probe_max_step_seconds,
             target_modules=target_modules,
             rank=args.rank,
             alpha=args.alpha,

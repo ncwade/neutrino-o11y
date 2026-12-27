@@ -6,16 +6,17 @@ Standalone container inspector & `.fadapt` converter tooling is also published s
 
 ## Headline Benchmark Results (Apple M3 Pro, 36 GB RAM, macOS 27.2.1)
 
-### Waves 5–6 & 8–12 F1 — Live Docker `grafana/o11y-bench` v1.1 (Stratified 18-Task Subset, 3 × 6 Categories)
+### Waves 5–6 & 8–12 — Live Docker `grafana/o11y-bench` v1.1 (Stratified 18-Task Subset, 3 × 6 Categories)
 
-Scored against real ARM64 Grafana/Prometheus/Loki/Tempo/`mcp-grafana` Docker stacks using the calibrated zero-API-key `o11y_bench_local_judge.py` (**`93.2%` trial agreement / `97.4%` rubric agreement / `+0.0009` reward delta** on all 192 official `O11y-1 Flash` trials). Full 17-way analysis in [reports/o11y_bench_v1_1_comparison.md](reports/o11y_bench_v1_1_comparison.md) & [reports/perf_analysis.md](reports/perf_analysis.md).
+Scored against real ARM64 Grafana/Prometheus/Loki/Tempo/`mcp-grafana` Docker stacks using the calibrated zero-API-key `o11y_bench_local_judge.py` (**`93.2%` trial agreement / `97.4%` rubric agreement / `+0.0009` reward delta** on all 192 official `O11y-1 Flash` trials). Full 19-way analysis in [reports/o11y_bench_v1_1_comparison.md](reports/o11y_bench_v1_1_comparison.md) & [reports/perf_analysis.md](reports/perf_analysis.md).
 
 | System | Footprint | Pass@1 | **Mean Reward** | **Det Checks** | `grafana_api` | `prometheus_query` | `tempo_query` | `investigation` | `dashboarding` | `loki_query` | Avg Wall / Trial |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | **O11y-1 Flash** *(cloud ref, k=3, 54t)* | Proprietary cloud | **94.4%** (51/54) | **0.9773** *(off: 0.9721)* | **98.2%** | **100%** | 66.7% | **66.7%** | **100%** | **66.7%** | **100%** | Cloud |
 | **Neutrino-2 + v3-fadapt s=0.50 + KV-Safe RAG** *(champion)* | **4.84 GB + 49.98 MB** | **66.7%** (12/18) | **0.8628** *(+0.1332)* | **88.9%** | **100%** | **100%** | 66.7% *(0.923)* | **66.7%** *(0.882)* | **33.3%** *(0.774)* | 33.3% | 134.7s *(2.68×)* |
 | **Neutrino-2 + v4-r128 s=0.20 + KV-Safe RAG** *(#2, scale rescue)* | 4.84 GB + 199.80 MB | **66.7%** (12/18) | **0.8298** *(+0.1115)* | **88.9%** | **100%** | **100%** | **100%** *(1.000)* | 33.3% *(0.549)* | **33.3%** *(0.832)* | 33.3% | 154.9s *(2.33×)* |
-| **Neutrino-2 + v5-r48 s=0.25 + KV-Safe RAG** *(#3, fastest RAG)* | 4.84 GB + 74.95 MB | 61.1% (11/18) | 0.8179 | 83.3% | **100%** | **100%** | 66.7% *(0.872)* | 33.3% *(0.766)* | **33.3%** *(0.774)* | 33.3% | 116.1s *(3.11×, 0 exc)* |
+| **Neutrino-2 + v7-rft-dpo s=0.35 + KV-Safe RAG** *(#3, W12 F2)* | **4.84 GB + 49.98 MB** | **66.7%** (12/18) | **0.8249** *(+0.1049 vs v6!)* | 83.3% | **100%** | **100%** | **100%** *(1.000)* | 33.3% *(0.565)* | 0.0% *(0.629)* | **66.7%** *(0.756)* | 153.1s *(2.36×, 0 exc)* |
+| **Neutrino-2 + v5-r48 s=0.25 + KV-Safe RAG** *(#4, fastest RAG)* | 4.84 GB + 74.95 MB | 61.1% (11/18) | 0.8179 | 83.3% | **100%** | **100%** | 66.7% *(0.872)* | 33.3% *(0.766)* | **33.3%** *(0.774)* | 33.3% | 116.1s *(3.11×, 0 exc)* |
 | **Neutrino-2 + v3-fadapt s=0.50** *(RAG=off)* | 4.84 GB + 49.98 MB | **66.7%** (12/18) | 0.7933 | 83.3% | **100%** | **100%** | 66.7% *(0.667)* | **66.7%** *(0.765)* | **33.3%** *(0.832)* | 33.3% | 150.8s *(2.40×)* |
 | **Neutrino-2 + soup-svd64-norm1 (s=1.46) + RAG** *(W11 S1)* | 4.84 GB + 99.92 MB | 61.1% (11/18) | 0.7836 *(+0.0420)* | 83.3% | **100%** | **100%** | 66.7% *(0.872)* | **66.7%** *(0.765)* | **33.3%** *(0.801)* | 0.0% | 144.7s *(2.50×)* |
 | **Neutrino-2 + soup-svd64-norm1 (s=1.46, KB25) + RAG** *(W12 F1)* | 4.84 GB + 99.92 MB | 55.6% (10/18) | 0.7665 | 83.3% | **100%** | 66.7% *(0.749)* | **100%** *(1.000)* | **66.7%** *(0.882)* | 0.0% *(0.629)* | 0.0% | 126.3s *(2.86×, 0 exc)* |
@@ -27,10 +28,11 @@ Scored against real ARM64 Grafana/Prometheus/Loki/Tempo/`mcp-grafana` Docker sta
 | **Neutrino-2 + v4-r128 s=0.50 + KV-Safe RAG** | 4.84 GB + 199.80 MB | 44.4% (8/18) | 0.7183 | 83.3% | **100%** | 33.3% | 33.3% *(0.538)* | 33.3% *(0.648)* | **33.3%** *(0.774)* | 33.3% | 147.7s *(2.45×)* |
 | **Neutrino-2 + v4-r128 s=0.50** *(RAG=off)* | 4.84 GB + 199.80 MB | 50.0% (9/18) | 0.7038 | 77.8% | **100%** | 66.7% | 33.3% *(0.538)* | **66.7%** *(0.765)* | **33.3%** *(0.832)* | 0.0% | 141.6s *(2.55×)* |
 | **Neutrino-2 + v5-r48 s=0.25** *(RAG=off)* | 4.84 GB + 74.95 MB | 50.0% (9/18) | 0.6541 | 72.2% | **100%** | 33.3% | 33.3% *(0.333)* | **66.7%** *(0.882)* | 0.0% *(0.397)* | **66.7%** | 137.2s *(2.63×)* |
-| **Neutrino-2 + v6-rft-dpo s=0.50** *(RAG=off, W11 S3)* | 4.84 GB + 49.98 MB | 44.4% (8/18) | 0.6138 | 77.8% | **100%** | 66.7% *(0.930)* | 33.3% *(0.538)* | 33.3% *(0.648)* | **33.3%** *(0.333)* | 0.0% | **109.9s** *(3.29×, 0 exc)* |
+| **Neutrino-2 + v7-rft-dpo s=0.35** *(RAG=off, W12 F2)* | 4.84 GB + 49.98 MB | 38.9% (7/18) | 0.6376 | 77.8% | **100%** | 33.3% *(0.819)* | 33.3% *(0.538)* | 33.3% *(0.565)* | **33.3%** *(0.565)* | 0.0% | **107.9s** *(3.35×, 0 exc)* |
+| **Neutrino-2 + v6-rft-dpo s=0.50** *(RAG=off, W11 S3)* | 4.84 GB + 49.98 MB | 44.4% (8/18) | 0.6138 | 77.8% | **100%** | 66.7% *(0.930)* | 33.3% *(0.538)* | 33.3% *(0.648)* | **33.3%** *(0.333)* | 0.0% | 109.9s *(3.29×, 0 exc)* |
 | **Neutrino-2 + v3-r32 s=0.50 + Upgraded GW/KB** *(W11 S2 neg — reverted)* | 4.84 GB + 49.98 MB | 38.9% (7/18) | 0.5986 | 83.3% | **100%** | 66.7% *(0.759)* | 33.3% *(0.590)* | 33.3% *(0.682)* | 0.0% *(0.397)* | 0.0% | 138.1s *(2.62×)* |
 
-> **Wave 11 notes**: Stage 1 norm-matching (`soup-svd64-norm1`, `s=1.46`) jumped **`+11.1 pp` / `+0.0420` reward / `-32.5s/trial`**. Stage 2's 3 new KB chunks + compactors regressed `v3+RAG` (`0.8628 → 0.5986`) due to `10/18` KB chunk displacement, so they were reverted/made opt-in. Stage 3 built a zero-API-key **200-task `ProceduralO11yEnv` + chunked RFT+DPO trainer** (`v6-rft-dpo`, `val_dpo_loss 0.6931 → 0.6197`, **`109.9s/trial` all-time fastest live run, `0` exceptions**), though 22 DPO pairs (67% oracle fallback) drifted off the `v3-r32` SFT champion (**`0.8628`**).
+> **Wave 12 highlights**: Scaling procedural on-policy RFT+DPO to **300 tasks / 5 pillars** (`53` pairs, **`71.7%` on-policy**, `30%` clean replay, `L15..L23`) propelled **`v7-rft-dpo s=0.35 + KV-Safe RAG`** up **`+16.7 pp` / `+0.1049` reward** vs. `v6-rft-dpo` — **tying the all-time `66.7%` Pass@1 record (`0.8249` reward, `0` exceptions)** and becoming the **first local model to hit `100%` on `grafana_api` + `prometheus_query` + `tempo_query` + `66.7%` `loki_query` simultaneously** (`RAG=off` set the **all-time speed record: `107.9s/trial`, `3.35×` speedup**). **`v3-r32 s=0.50 + KV-Safe RAG` (`0.8628`)** stays #1 overall champion.
 
 ### Wave 7 — Full 11/11 Live `investigation` (RCA) Ablation
 

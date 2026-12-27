@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import random
 import re
 import time
@@ -57,7 +58,15 @@ _SPECIAL_STRIP = (
     "<|content_text|>",
 )
 
-DEFAULT_TEMPERATURES = (0.2, 0.6, 0.8)
+DEFAULT_TEMPERATURES = (0.2, 0.7, 0.9)
+CATEGORY_MAX_TURNS: dict[str, int] = {
+    "multi_signal_rca": 8,
+}
+
+
+def max_turns_for_category(category: str, default: int = 6) -> int:
+    """Return turn budget for a given procedural task category."""
+    return int(CATEGORY_MAX_TURNS.get(str(category), default))
 
 
 def _assert_apache_base_model(model_id: str) -> None:
@@ -233,6 +242,7 @@ def extract_dpo_turn_pair(
     task_id: str,
     category: str,
     chosen_source: str,
+    pair_index: int = 0,
     rejected_reason: list[str] | None = None,
 ) -> dict[str, Any] | None:
     """Extract a sharp `(chosen, rejected)` DPO example pair from two trajectories.
@@ -272,8 +282,9 @@ def extract_dpo_turn_pair(
     if _canonical_assistant_key(chosen_slice[-1]) == _canonical_assistant_key(rejected_slice[-1]):
         return None
 
+    suffix = f"-p{pair_index}" if pair_index > 0 else ""
     return {
-        "id": f"dpo-{task_id}-{chosen_source}",
+        "id": f"dpo-{task_id}-{chosen_source}{suffix}",
         "task_id": task_id,
         "task_category": category,
         "alignment": alignment,
@@ -316,10 +327,10 @@ def _prefixes_equal(a: list[dict[str, Any]], b: list[dict[str, Any]]) -> bool:
 def load_clean_replay(
     replay_jsonl: Path,
     *,
-    ratio: float = 0.20,
+    ratio: float = 0.30,
     n_primary: int = 100,
     seed: int = 42,
-    o11y_bench_phrases: set[str] | None = None,
+    o11y_bench_phrases: set[str] | frozenset[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Load clean, license-verified v3/Hermes replay records matching target fraction."""
     if not replay_jsonl.exists() or ratio <= 0.0 or n_primary <= 0:
@@ -350,10 +361,17 @@ def build_rft_dpo_datasets(
     rollout_records: list[dict[str, Any]],
     *,
     replay_records: list[dict[str, Any]] | None = None,
+    max_pairs_per_task: int = 2,
+    max_oracle_fraction: float = 0.35,
     val_fraction: float = 0.12,
     seed: int = 42,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
     """Build `(train_pairs, valid_pairs, rft_sft_examples, stats)` from graded rollouts.
+
+    Prefers on-policy `(pass, fail)` preference pairs (up to `max_pairs_per_task`
+    distinct failing turns per task). Oracle-fallback pairs are limited to at most
+    1 per all-fail task and capped across the dataset at `max_oracle_fraction`
+    (round-robin by category) whenever on-policy pairs exist.
 
     Each element of `rollout_records` has:
         {
@@ -368,7 +386,8 @@ def build_rft_dpo_datasets(
             ],
         }
     """
-    dpo_pairs: list[dict[str, Any]] = []
+    on_policy_pool: list[dict[str, Any]] = []
+    oracle_pool: list[dict[str, Any]] = []
     sft_primary: list[dict[str, Any]] = []
     cat_stats: dict[str, dict[str, int]] = {}
     total_tasks = 0
@@ -376,8 +395,6 @@ def build_rft_dpo_datasets(
     tasks_t0_pass = 0
     total_rollouts = 0
     passed_rollouts = 0
-    on_policy_pairs = 0
-    oracle_pairs = 0
     on_policy_sft_trajs = 0
     oracle_sft_trajs = 0
 
@@ -439,7 +456,7 @@ def build_rft_dpo_datasets(
             )
             oracle_sft_trajs += 1
 
-        # 2. DPO pairs: every task with >= 1 fail gets a preference pair
+        # 2. DPO pairs: up to `max_pairs_per_task` distinct on-policy fails, or 1 oracle fallback
         if failing:
             if passing:
                 chosen_ro = sorted(
@@ -448,36 +465,84 @@ def build_rft_dpo_datasets(
                 )[0]
                 chosen_msgs = chosen_ro["messages"]
                 chosen_source = "on_policy_pass"
+                limit_pairs = max(1, int(max_pairs_per_task))
             elif oracle_msgs:
                 chosen_msgs = oracle_msgs
                 chosen_source = "oracle_fallback"
+                limit_pairs = 1
             else:
                 continue
 
-            # Pick the highest-score failure (closest near-miss / hardest negative!)
-            hard_fail = sorted(
+            # Hardest negatives first (highest partial score), deduplicated by rejected assistant turn
+            sorted_fails = sorted(
                 failing,
                 key=lambda r: (-float(r.get("score", 0.0)), len(r.get("messages") or [])),
-            )[0]
-            pair = extract_dpo_turn_pair(
-                chosen_msgs,
-                hard_fail["messages"],
-                tools,
-                task_id=task_id,
-                category=category,
-                chosen_source=chosen_source,
-                rejected_reason=hard_fail.get("failed_checks") or [],
             )
-            if pair is not None:
-                dpo_pairs.append(pair)
-                cs["dpo_pairs"] += 1
+            seen_rej_keys: set[str] = set()
+            emitted_for_task = 0
+            for f_ro in sorted_fails:
+                if emitted_for_task >= limit_pairs:
+                    break
+                pair = extract_dpo_turn_pair(
+                    chosen_msgs,
+                    f_ro["messages"],
+                    tools,
+                    task_id=task_id,
+                    category=category,
+                    chosen_source=chosen_source,
+                    pair_index=emitted_for_task,
+                    rejected_reason=f_ro.get("failed_checks") or [],
+                )
+                if pair is None:
+                    continue
+                rej_key = _canonical_assistant_key(pair["rejected"]["messages"][-1])
+                if rej_key in seen_rej_keys:
+                    continue
+                seen_rej_keys.add(rej_key)
                 if chosen_source == "on_policy_pass":
-                    on_policy_pairs += 1
+                    on_policy_pool.append(pair)
                 else:
-                    oracle_pairs += 1
+                    oracle_pool.append(pair)
+                emitted_for_task += 1
+
+    # Cap oracle-fallback pairs to <= `max_oracle_fraction` whenever on-policy pairs exist
+    rng = random.Random(seed)
+    oracle_raw_count = len(oracle_pool)
+    oracle_dropped = 0
+    oracle_cap_applied = False
+    if on_policy_pool and 0.0 <= max_oracle_fraction < 1.0:
+        max_oracle = math.floor(len(on_policy_pool) * max_oracle_fraction / max(1e-6, 1.0 - max_oracle_fraction))
+        if len(oracle_pool) > max_oracle:
+            oracle_cap_applied = True
+            oracle_dropped = len(oracle_pool) - max_oracle
+            # Round-robin pick across categories so every failing category retains representation
+            o_by_cat: dict[str, list[dict[str, Any]]] = {}
+            for p in oracle_pool:
+                o_by_cat.setdefault(p["task_category"], []).append(p)
+            for items in o_by_cat.values():
+                rng.shuffle(items)
+            kept_oracle: list[dict[str, Any]] = []
+            cat_keys = sorted(o_by_cat.keys())
+            depth = 0
+            while len(kept_oracle) < max_oracle:
+                added_any = False
+                for ck in cat_keys:
+                    if depth < len(o_by_cat[ck]) and len(kept_oracle) < max_oracle:
+                        kept_oracle.append(o_by_cat[ck][depth])
+                        added_any = True
+                if not added_any:
+                    break
+                depth += 1
+            oracle_pool = kept_oracle
+
+    dpo_pairs = list(on_policy_pool) + list(oracle_pool)
+    for p in dpo_pairs:
+        cat_stats[p["task_category"]]["dpo_pairs"] += 1
+    on_policy_pairs = len(on_policy_pool)
+    oracle_pairs = len(oracle_pool)
+    oracle_fraction = oracle_pairs / len(dpo_pairs) if dpo_pairs else 0.0
 
     # Shuffle & split DPO pairs deterministically with category balance
-    rng = random.Random(seed)
     by_cat: dict[str, list[dict[str, Any]]] = {}
     for p in dpo_pairs:
         by_cat.setdefault(p["task_category"], []).append(p)
@@ -520,6 +585,11 @@ def build_rft_dpo_datasets(
         "dpo_valid_pairs": len(valid_pairs),
         "dpo_on_policy_pairs": on_policy_pairs,
         "dpo_oracle_pairs": oracle_pairs,
+        "dpo_oracle_pairs_raw": oracle_raw_count,
+        "dpo_oracle_pairs_dropped_for_cap": oracle_dropped,
+        "dpo_oracle_cap_applied": oracle_cap_applied,
+        "dpo_max_oracle_fraction": float(max_oracle_fraction),
+        "dpo_oracle_fraction": round(oracle_fraction, 4),
         "sft_examples_total": len(rft_sft),
         "sft_primary_examples": len(sft_primary),
         "sft_replay_examples": len(replay),
@@ -530,6 +600,7 @@ def build_rft_dpo_datasets(
         "replan_flags": {
             "all_zero_pass": (total_rollouts > 0 and passed_rollouts == 0),
             "above_95_pass": (total_rollouts > 0 and overall_rollout_rate > 0.95),
+            "below_40_dpo_pairs": (len(dpo_pairs) < 40),
         },
     }
     return train_pairs, valid_pairs, rft_sft, stats
@@ -726,7 +797,9 @@ def collect_rollouts(
     max_minutes: float = 60.0,
     max_turns: int = 6,
     max_new_tokens: int = 640,
-    replay_ratio: float = 0.20,
+    replay_ratio: float = 0.30,
+    max_pairs_per_task: int = 2,
+    max_oracle_fraction: float = 0.35,
     resume: bool = True,
 ) -> dict[str, Any]:
     """Collect on-policy Inkling-2-Mini rollouts on `ProceduralO11yEnv` and write datasets."""
@@ -806,13 +879,14 @@ def collect_rollouts(
             cat = str(getattr(task, "category", "unknown"))
             oracle_msgs = _normalize_messages(task.oracle_trajectory())
             task_rollouts: list[dict[str, Any]] = []
+            cat_max_turns = max_turns_for_category(cat, default=max_turns)
             for temp in temperatures:
                 ro = _run_episode_mlx(
                     lm,
                     tokenizer,
                     task,
                     temperature=temp,
-                    max_turns=max_turns,
+                    max_turns=cat_max_turns,
                     max_new_tokens=max_new_tokens,
                     stop_token_id=stop_token_id,
                 )
@@ -841,16 +915,33 @@ def collect_rollouts(
     del lm
     mx.clear_cache()
 
+    train_pairs, valid_pairs, sft_primary_only, base_stats = build_rft_dpo_datasets(
+        records,
+        replay_records=[],
+        max_pairs_per_task=max_pairs_per_task,
+        max_oracle_fraction=max_oracle_fraction,
+        seed=seed,
+    )
     replay_records: list[dict[str, Any]] = []
-    if replay_jsonl is not None and replay_jsonl.exists():
-        # Rough primary count estimate: ~4 assistant turns per task
-        est_primary = max(1, len(records) * 4)
+    if replay_jsonl is not None and replay_jsonl.exists() and replay_ratio > 0.0:
+        from neutrino_o11y.training.real_world_data import load_o11y_bench_phrases
+
+        bl_path = Path("data/real_world_o11y/o11y_bench_blocklist.json")
+        phrases = load_o11y_bench_phrases(bl_path) if bl_path.exists() else frozenset()
         replay_records = load_clean_replay(
-            replay_jsonl, ratio=replay_ratio, n_primary=est_primary, seed=seed
+            replay_jsonl,
+            ratio=replay_ratio,
+            n_primary=max(1, len(sft_primary_only)),
+            seed=seed,
+            o11y_bench_phrases=phrases,
         )
 
     train_pairs, valid_pairs, rft_sft, stats = build_rft_dpo_datasets(
-        records, replay_records=replay_records, seed=seed
+        records,
+        replay_records=replay_records,
+        max_pairs_per_task=max_pairs_per_task,
+        max_oracle_fraction=max_oracle_fraction,
+        seed=seed,
     )
     stats["elapsed_seconds"] = round(time.monotonic() - t0, 2)
     stats["peak_mem_gb"] = round(mx.get_peak_memory() / (1024**3), 3)
@@ -876,13 +967,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output-dir", type=Path, default=Path("data/rft_dpo"))
     parser.add_argument("--replay-jsonl", type=Path, default=Path("data/real_world_o11y_v3/prepared/train.jsonl"))
     parser.add_argument("--n-per-category", type=int, default=30)
-    parser.add_argument("--temperatures", type=str, default="0.2,0.7")
+    parser.add_argument("--temperatures", type=str, default="0.2,0.7,0.9")
     parser.add_argument("--rollout-lora-scale", type=float, default=0.50)
     parser.add_argument("--seed", type=int, default=2026)
-    parser.add_argument("--max-minutes", type=float, default=60.0)
+    parser.add_argument("--max-minutes", "--time-limit-min", dest="max_minutes", type=float, default=180.0)
     parser.add_argument("--max-turns", type=int, default=6)
     parser.add_argument("--max-new-tokens", type=int, default=640)
-    parser.add_argument("--replay-ratio", type=float, default=0.20)
+    parser.add_argument("--replay-ratio", type=float, default=0.30)
+    parser.add_argument("--max-pairs-per-task", type=int, default=2)
+    parser.add_argument("--max-oracle-fraction", type=float, default=0.35)
     parser.add_argument("--no-resume", action="store_true")
     args = parser.parse_args(argv)
 
@@ -900,6 +993,8 @@ def main(argv: list[str] | None = None) -> int:
         max_turns=args.max_turns,
         max_new_tokens=args.max_new_tokens,
         replay_ratio=args.replay_ratio,
+        max_pairs_per_task=args.max_pairs_per_task,
+        max_oracle_fraction=args.max_oracle_fraction,
         resume=not args.no_resume,
     )
     print(json.dumps(stats, indent=2))

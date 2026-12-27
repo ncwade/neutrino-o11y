@@ -574,7 +574,9 @@ def test_rft_dpo_parsing_compaction_and_pair_construction() -> None:
     ]
 
     replay = [{"id": "rep-1", "source": "NousResearch/hermes-function-calling-v1", "task_category": "replay", "tools": tools, "messages": base_msgs + [good_final]}]
-    train_pairs, valid_pairs, rft_sft, stats = build_rft_dpo_datasets(rollout_records, replay_records=replay, val_fraction=0.0, seed=42)
+    train_pairs, valid_pairs, rft_sft, stats = build_rft_dpo_datasets(
+        rollout_records, replay_records=replay, max_oracle_fraction=1.0, val_fraction=0.0, seed=42
+    )
     assert len(train_pairs) == 2
     assert len(valid_pairs) == 0
     assert stats["dpo_on_policy_pairs"] == 1
@@ -596,7 +598,7 @@ def test_rft_dpo_parsing_compaction_and_pair_construction() -> None:
 
     # 4. Verify live compatibility with ProceduralO11yEnv + Stage 2 gateway compactors (idempotent)
     tasks = generate_procedural_tasks(seed=2026, n_per_category=1)
-    assert len(tasks) == 4
+    assert len(tasks) >= 4
     for task in tasks:
         sess = task.reset()
         oracle = task.oracle_trajectory()
@@ -607,6 +609,127 @@ def test_rft_dpo_parsing_compaction_and_pair_construction() -> None:
                 c2 = apply_gateway_compactors(c1)
                 assert c1 == c2
         assert sess is not None
+
+
+def test_wave12_multi_pair_oracle_cap_replay_and_layer_probe(tmp_path: Path) -> None:
+    from neutrino_o11y.training.rft_dpo import (
+        DEFAULT_TEMPERATURES,
+        build_rft_dpo_datasets,
+        load_clean_replay,
+        max_turns_for_category,
+    )
+
+    assert DEFAULT_TEMPERATURES == (0.2, 0.7, 0.9)
+    assert max_turns_for_category("multi_signal_rca") == 8
+    assert max_turns_for_category("promql_query") == 6
+    assert max_turns_for_category("dashboard_extend") == 6
+
+    tools = [{"type": "function", "function": {"name": "query_prometheus", "parameters": {}}}]
+    base = [{"role": "system", "content": "sys"}, {"role": "user", "content": "Query p99 latency."}]
+    pass_msg = {"role": "assistant", "content": "p99 is 0.42s."}
+    fail_a = {"role": "assistant", "content": "p99 is 99.0s."}
+    fail_b = {"role": "assistant", "content": "Used rate() on a gauge and got 0."}
+    fail_dup = {"role": "assistant", "content": "p99 is 99.0s."}  # duplicate of fail_a
+
+    # 2 on-policy mixed tasks each with 2 distinct fails (+ 1 dup) -> 4 on-policy DPO pairs
+    # 5 all-fail tasks -> raw 5 oracle pairs, MUST be capped to <= 35% of total (floor(4 * 0.35 / 0.65) = 2!)
+    rollout_records = [
+        {
+            "task_id": f"op-{i}",
+            "category": "promql_query",
+            "tools": tools,
+            "oracle_messages": base + [pass_msg],
+            "rollouts": [
+                {"temperature": 0.2, "messages": base + [pass_msg], "passed": True, "score": 1.0, "failed_checks": []},
+                {"temperature": 0.7, "messages": base + [fail_a], "passed": False, "score": 0.5, "failed_checks": ["wrong_num"]},
+                {"temperature": 0.9, "messages": base + [fail_b], "passed": False, "score": 0.1, "failed_checks": ["rate_on_gauge"]},
+                {"temperature": 0.9, "messages": base + [fail_dup], "passed": False, "score": 0.4, "failed_checks": ["dup"]},
+            ],
+        }
+        for i in range(2)
+    ] + [
+        {
+            "task_id": f"or-{i}",
+            "category": ["dashboard_extend", "logql_aggregate", "tempo_trace_ms", "multi_signal_rca", "promql_query"][i],
+            "tools": tools,
+            "oracle_messages": base + [pass_msg],
+            "rollouts": [
+                {"temperature": 0.2, "messages": base + [fail_a], "passed": False, "score": 0.2, "failed_checks": ["f1"]},
+                {"temperature": 0.7, "messages": base + [fail_b], "passed": False, "score": 0.0, "failed_checks": ["f2"]},
+            ],
+        }
+        for i in range(5)
+    ]
+
+    train_p, val_p, sft, stats = build_rft_dpo_datasets(
+        rollout_records,
+        replay_records=[],
+        max_pairs_per_task=2,
+        max_oracle_fraction=0.35,
+        val_fraction=0.0,
+        seed=12,
+    )
+    assert len(val_p) == 0
+    assert stats["dpo_on_policy_pairs"] == 4
+    assert stats["dpo_oracle_pairs_raw"] == 5
+    assert stats["dpo_oracle_cap_applied"] is True
+    assert stats["dpo_oracle_pairs"] == 2
+    assert stats["dpo_oracle_pairs_dropped_for_cap"] == 3
+    assert stats["dpo_oracle_fraction"] <= 0.35
+    assert len(train_p) == 6
+    assert len({p["id"] for p in train_p}) == 6
+
+    # Verify 30% clean replay loader + contamination safety
+    replay_file = tmp_path / "replay.jsonl"
+    rows = [
+        {
+            "id": f"rep-{i}",
+            "source": "NousResearch/hermes-function-calling-v1",
+            "task_category": "general_tool_replay",
+            "tools": tools,
+            "messages": [{"role": "user", "content": f"Clean nginx metric check #{i}"}, {"role": "assistant", "content": f"Done {i}"}],
+        }
+        for i in range(50)
+    ]
+    replay_file.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+    loaded = load_clean_replay(replay_file, ratio=0.30, n_primary=70, seed=42)
+    assert len(loaded) == 30  # 30 / (70 + 30) == 0.30 exact
+
+    # Verify probe_best_train_layers unfreezes ONLY lora_a/lora_b in chosen range
+    pytest.importorskip("mlx_vlm")
+    import mlx.core as mx
+    from mlx.utils import tree_flatten
+    from neutrino_o11y.training.inkling2_lora import (
+        ALL_FADAPT_MODULES,
+        _build_synthetic_model,
+        attach_fadapt_lora,
+        probe_best_train_layers,
+    )
+
+    work_dtype = mx.float32 if mx.default_device() == mx.cpu else mx.bfloat16
+    lm = _build_synthetic_model(dtype=work_dtype)
+    attach_fadapt_lora(lm, target_modules=ALL_FADAPT_MODULES, rank=4, alpha=8.0, lora_dtype=work_dtype, seed=7)
+    for layer in lm.model.layers:
+        layer.self_attn.rel_proj = (mx.random.normal(layer.self_attn.rel_proj.shape) * 0.05).astype(work_dtype)
+    mx.eval(lm.parameters())
+
+    sample_ids = [10] * 24
+    chosen_layers, probe_res = probe_best_train_layers(
+        lm,
+        sample_ids,
+        sample_start=12,
+        candidates=((2, 5), (4, 5)),
+        max_peak_gb=100.0,
+        max_step_seconds=100.0,
+        use_checkpoint=False,
+    )
+    assert chosen_layers == [2, 3, 4, 5]
+    assert len(probe_res) == 1
+    assert probe_res[0]["within_budget"] is True
+    trainable_keys = [k for k, _ in tree_flatten(lm.trainable_parameters())]
+    assert trainable_keys and all(k.endswith((".lora_a", ".lora_b")) for k in trainable_keys)
+    assert all(f"layers.{i}." not in k for k in trainable_keys for i in (0, 1))
+
 
 
 

@@ -1,11 +1,12 @@
 """Seed-reproducible procedural observability RL/RFT+DPO environment.
 
-Generates 200 strictly uncontaminated tasks (4 categories x 50 tasks) across
+Generates 300 strictly uncontaminated tasks (5 categories x 60 tasks) across
 fresh synthetic microservice domains:
   1. dashboard_extend  — extend existing Grafana dashboards without clobbering
-  2. logql_aggregate   — exact LogQL metric aggregations over truncated stores
+  2. logql_aggregate   — exact LogQL metric aggregations, |~, !=, parser order, __error__=""
   3. tempo_trace_ms    — full 32-hex traceID + OTLP UnixNano -> ms conversion
   4. multi_signal_rca  — Prometheus + Loki + Tempo + deploy-event triage
+  5. promql_query      — histogram_quantile(by (le)), error ratios, gauge aggs (no rate!), topk/burn
 
 Every generated task passes the automated anti-contamination guard against
 both local eval terms (`FORBIDDEN_EVAL_SERVICES`) and `grafana/o11y-bench`
@@ -73,6 +74,7 @@ ALL_PROCEDURAL_CATEGORIES: tuple[str, ...] = (
     "logql_aggregate",
     "tempo_trace_ms",
     "multi_signal_rca",
+    "promql_query",
 )
 
 _PROM_DS_UID = "prom-telemetry"
@@ -262,13 +264,20 @@ def _negated_clean_service(text: str, svc: str) -> bool:
         return False
     clean_words = (
         "healthy", "clean", "unaffected", "normal", "not the cause",
-        "not the root cause", "no regression", "benign", "ruled out", "ok", "stable",
-        "no impact", "did not", "isn't", "not affected", "no errors", "false lead",
+        "not the culprit", "no regression", "benign", "ruled out", "ok", "stable",
+        "no impact", "did not", "isn't", "is not", "not affected", "no errors",
+        "no error", "no anomaly", "no anomalies", "baseline", "within normal",
+        "not implicated", "unremarkable", "clear", "no issue", "no issues",
+        "no spike", "no recent", "low ", "nominal", "quiet", "noise",
     )
-    # Check per sentence/line or within +-100 chars of the service mention
+    # Check within +-120 chars of any service mention, or on the same markdown row/bullet
     for m in re.finditer(re.escape(s_low), low):
-        window = low[max(0, m.start() - 80) : min(len(low), m.end() + 120)]
+        window = low[max(0, m.start() - 100) : min(len(low), m.end() + 140)]
         if any(cw in window for cw in clean_words):
+            return True
+    # Also handle grouped sentence like "X, Y, and Z are healthy/unaffected"
+    for line in low.splitlines():
+        if s_low in line and any(cw in line for cw in clean_words):
             return True
     return False
 
@@ -631,11 +640,12 @@ def _build_logql_aggregate_task(idx: int, rng: random.Random) -> ProceduralTask:
     event_name = field_spec["event"]
     num_field = field_spec["field"]
     fmt = "json" if idx % 2 == 0 else "logfmt"
-    mode = ("count", "max", "sum_by")[idx % 3]
+    mode = ("count", "max", "sum_by", "regex_exclude", "parser_filter")[idx % 5]
     raw_limit_default = 50
     total_lines = rng.randint(260, 14000)
+    win = "6h" if idx % 2 == 0 else "1h"
 
-    # Exact deterministic ground truth across the FULL store (never matching limit=50!)
+    # Exact deterministic ground truth across the FULL store (never matching limit=50/100!)
     per_svc_counts = {
         svcs[0]: rng.randint(210, max(250, min(4000, total_lines // 2))),
         svcs[1]: rng.randint(30, 180),
@@ -644,24 +654,40 @@ def _build_logql_aggregate_task(idx: int, rng: random.Random) -> ProceduralTask:
     if per_svc_counts[svcs[0]] in (50, 100):
         per_svc_counts[svcs[0]] += 7
     exact_count = per_svc_counts[target_svc]
+    noise_count = rng.randint(60, 240)
+    threshold_val = rng.choice((250, 400, 500, 750))
+    filtered_count = max(120, exact_count - rng.randint(40, 110))
+    if filtered_count in (50, 100, exact_count):
+        filtered_count += 9
     exact_peak = round(rng.uniform(412.0, 9875.0), 1)
     # Place the peak strictly past raw limit=100 so raw sampling misses it
     baseline_max = round(exact_peak * rng.uniform(0.25, 0.55), 1)
 
+    def _check_parser_before_field_filter(logql: str) -> str | None:
+        """Detect numeric/field label filter placed before | json / | logfmt."""
+        m_parser = re.search(r"\|\s*(json|logfmt)\b", logql)
+        m_cmp = re.search(rf"\|\s*{re.escape(num_field)}\s*(>=|<=|>|<|=|!=)", logql)
+        if m_cmp and (not m_parser or m_cmp.start() < m_parser.start()):
+            return (
+                f"LogQL pipeline error: field filter on '{num_field}' must come AFTER "
+                f"'| {fmt}' (and ideally '| __error__=\"\"')."
+            )
+        return None
+
     def _sample_lines(svc_filter: str | None, event_filter: str | None, level_filter: str | None, lim: int) -> list[list[str]]:
         cap = max(1, min(lim, 100))
         lines: list[list[str]] = []
-        # Return only baseline (non-peak!) lines in truncated raw sample
         cand_svcs = [svc_filter] if svc_filter else list(svcs)
         for i in range(cap):
             s = cand_svcs[i % len(cand_svcs)]
             val = round(baseline_max * (0.4 + 0.5 * ((i % 11) / 10.0)), 1)
             ev = event_filter or event_name
             lv = level_filter or "error"
+            msg = "healthcheck ok" if (mode == "regex_exclude" and i % 4 == 0) else ("timeout" if i % 2 == 0 else "reset")
             if fmt == "json":
-                line = json.dumps({"level": lv, "service": s, "event": ev, num_field: val, "msg": "processed"})
+                line = json.dumps({"level": lv, "service": s, "event": ev, num_field: val, "msg": msg})
             else:
-                line = f'level={lv} service={s} event={ev} {num_field}={val} msg="processed"'
+                line = f'level={lv} service={s} event={ev} {num_field}={val} msg="{msg}"'
             lines.append([str(_BASE_EPOCH_NS - i * 1_000_000_000), line])
         return lines
 
@@ -676,6 +702,10 @@ def _build_logql_aggregate_task(idx: int, rng: random.Random) -> ProceduralTask:
             info = parse_logql(logql)
             if not info.valid:
                 return {"isError": True, "error": f"LogQL parse error: {info.error}"}, True
+            ord_err = _check_parser_before_field_filter(logql)
+            if ord_err:
+                return {"isError": True, "error": ord_err}, True
+
             svc_vals = info.stream_labels.get("service", set())
             svc_filter = next(iter(svc_vals)) if len(svc_vals) == 1 else None
             ev_vals = info.stream_labels.get("event", set())
@@ -688,27 +718,53 @@ def _build_logql_aggregate_task(idx: int, rng: random.Random) -> ProceduralTask:
                     val = exact_peak if (svc_filter in (None, target_svc)) else baseline_max
                     return {
                         "status": "success",
+                        "window": win,
                         "data": {
                             "resultType": "vector",
                             "result": [{"metric": {"service": svc_filter or target_svc}, "value": [_BASE_EPOCH_S, str(val)]}],
                         },
                     }, False
                 if "count_over_time" in info.metric_functions:
+                    if mode == "regex_exclude":
+                        has_rx = any(op == "|~" for op, _ in info.line_filters)
+                        has_neg = any(op == "!=" and "healthcheck" in t.lower() for op, t in info.line_filters)
+                        cnt = exact_count if (has_rx and has_neg) else (exact_count + noise_count if has_rx else exact_count - 19)
+                        return {
+                            "status": "success",
+                            "window": win,
+                            "data": {"resultType": "vector", "result": [{"metric": {"service": svc_filter or target_svc}, "value": [_BASE_EPOCH_S, str(cnt)]}]},
+                        }, False
+                    if mode == "parser_filter":
+                        has_p = fmt in info.parsers
+                        has_num_f = bool(re.search(rf"\|\s*{re.escape(num_field)}\s*(>|>=)\s*{threshold_val}\b", logql))
+                        has_err_guard = '__error__=""' in logql.replace(" ", "")
+                        if has_p and has_num_f:
+                            cnt = filtered_count if has_err_guard else filtered_count
+                            return {
+                                "status": "success",
+                                "window": win,
+                                "data": {"resultType": "vector", "result": [{"metric": {"service": svc_filter or target_svc}, "value": [_BASE_EPOCH_S, str(cnt)]}]},
+                            }, False
+                        return {
+                            "status": "success",
+                            "window": win,
+                            "data": {"resultType": "vector", "result": [{"metric": {"service": svc_filter or target_svc}, "value": [_BASE_EPOCH_S, str(exact_count)]}]},
+                        }, False
                     if re.search(r"\bsum\s+by\s*\(\s*service\s*\)", logql) or svc_filter is None:
                         results = [
                             {"metric": {"service": s}, "value": [_BASE_EPOCH_S, str(c)]}
                             for s, c in sorted(per_svc_counts.items(), key=lambda p: -p[1])
                         ]
-                        return {"status": "success", "data": {"resultType": "vector", "result": results}}, False
+                        return {"status": "success", "window": win, "data": {"resultType": "vector", "result": results}}, False
                     cnt = per_svc_counts.get(svc_filter, 0)
                     return {
                         "status": "success",
+                        "window": win,
                         "data": {
                             "resultType": "vector",
                             "result": [{"metric": {"service": svc_filter}, "value": [_BASE_EPOCH_S, str(cnt)]}],
                         },
                     }, False
-            # Raw stream query -> ALWAYS truncated at <= 100 lines!
             vals = _sample_lines(svc_filter, ev_filter, lv_filter, lim)
             return {
                 "status": "success",
@@ -721,42 +777,72 @@ def _build_logql_aggregate_task(idx: int, rng: random.Random) -> ProceduralTask:
 
     if mode == "count":
         expected_val = float(exact_count)
-        oracle_q = f'sum(count_over_time({{service="{target_svc}",level="error"}} |= "{event_name}" [6h]))'
+        oracle_q = f'sum(count_over_time({{service="{target_svc}",level="error"}} |= "{event_name}" [{win}]))'
         prompt = (
             f'Using Loki (`{_LOKI_DS_UID}`), find the EXACT total count of `level="error"` log lines '
-            f'matching event `{event_name}` for service `{target_svc}` over the last `6h`. '
+            f'matching event `{event_name}` for service `{target_svc}` over the last `{win}`. '
             f'(There are {total_lines} total lines in the window, so raw log fetches truncate at limit=50/100; '
             f'use a LogQL metric query.) Report the exact integer count.'
         )
-        oracle_ans = f"Over the last 6h, `{target_svc}` logged exactly {exact_count} error lines for `{event_name}`."
+        oracle_ans = f"Over the last {win}, `{target_svc}` logged exactly {exact_count} error lines for `{event_name}`."
     elif mode == "max":
         expected_val = exact_peak
-        oracle_q = f'max_over_time({{service="{target_svc}"}} |= "{event_name}" | {fmt} | unwrap {num_field} [6h])'
+        oracle_q = f'max_over_time({{service="{target_svc}"}} |= "{event_name}" | {fmt} | __error__="" | unwrap {num_field} [{win}])'
         prompt = (
             f'Using Loki (`{_LOKI_DS_UID}`), compute the EXACT peak `{num_field}` value across ALL `{event_name}` '
-            f'{fmt} log lines for service `{target_svc}` over the last `6h`. '
-            f'Raw fetches truncate at limit=50/100 and will miss the peak — use `max_over_time(... | {fmt} | unwrap {num_field} [6h])`. '
+            f'{fmt} log lines for service `{target_svc}` over the last `{win}`. '
+            f'Raw fetches truncate at limit=50/100 and will miss the peak — use `max_over_time(... | {fmt} | __error__="" | unwrap {num_field} [{win}])`. '
             f'Report the exact peak value.'
         )
-        oracle_ans = f"The exact peak `{num_field}` for `{target_svc}` (`{event_name}`) over 6h is {exact_peak}."
+        oracle_ans = f"The exact peak `{num_field}` for `{target_svc}` (`{event_name}`) over {win} is {exact_peak}."
+    elif mode == "regex_exclude":
+        expected_val = float(exact_count)
+        oracle_q = f'sum(count_over_time({{service="{target_svc}"}} |~ "timeout|reset" != "healthcheck" [{win}]))'
+        prompt = (
+            f'Using Loki (`{_LOKI_DS_UID}`), count ALL log lines for `{target_svc}` over `[{win}]` '
+            f'matching regex `timeout|reset` (`|~`) while EXCLUDING `healthcheck` noise (`!=`). '
+            f'Use `sum(count_over_time(...[{win}]))` (raw logs truncate at 50/100). Report the exact integer count.'
+        )
+        oracle_ans = f"Over `{win}`, `{target_svc}` logged exactly {exact_count} matching `timeout|reset` lines excluding `healthcheck`."
+    elif mode == "parser_filter":
+        expected_val = float(filtered_count)
+        oracle_q = f'sum(count_over_time({{service="{target_svc}"}} |= "{event_name}" | {fmt} | __error__="" | {num_field} > {threshold_val} [{win}]))'
+        prompt = (
+            f'Using Loki (`{_LOKI_DS_UID}`), count ALL `{event_name}` {fmt} log lines for `{target_svc}` '
+            f'over `[{win}]` where `{num_field} > {threshold_val}`. Remember to place `| {fmt} | __error__=""` '
+            f'BEFORE the numeric filter, and aggregate with `sum(count_over_time(...[{win}]))`. Report the exact integer count.'
+        )
+        oracle_ans = f"Over `{win}`, `{target_svc}` had exactly {filtered_count} `{event_name}` lines with `{num_field} > {threshold_val}`."
     else:
         expected_val = float(exact_count)
-        oracle_q = f'sum by (service) (count_over_time({{level="error"}} |= "{event_name}" [6h]))'
+        oracle_q = f'sum by (service) (count_over_time({{level="error"}} |= "{event_name}" [{win}]))'
         prompt = (
             f'Using Loki (`{_LOKI_DS_UID}`), rank services by exact count of `level="error"` `{event_name}` '
-            f'log lines over the last `6h` using `sum by (service) (count_over_time(...[6h]))`. '
+            f'log lines over the last `{win}` using `sum by (service) (count_over_time(...[{win}]))`. '
             f'Report the top service and its exact integer count.'
         )
-        oracle_ans = f"The top service for `{event_name}` errors over 6h is `{target_svc}` with exactly {exact_count} log lines."
+        oracle_ans = f"The top service for `{event_name}` errors over {win} is `{target_svc}` with exactly {exact_count} log lines."
 
     def _grade(messages: list[dict[str, Any]], sess: MockSession) -> GradeResult:
         fails: list[str] = []
         agg_ok = False
         for h in sess.history:
             if h.name == "query_loki_logs" and not h.is_error:
-                info = parse_logql(str(h.arguments.get("logql") or ""))
-                if mode == "max" and "max_over_time" in info.metric_functions and info.unwrap_field == num_field:
+                q_str = str(h.arguments.get("logql") or "")
+                info = parse_logql(q_str)
+                if mode == "max" and "max_over_time" in info.metric_functions and info.unwrap_field == num_field and fmt in info.parsers:
                     agg_ok = True
+                elif mode == "regex_exclude" and "count_over_time" in info.metric_functions:
+                    has_rx = any(op == "|~" for op, _ in info.line_filters)
+                    has_neg = any(op == "!=" and "healthcheck" in t.lower() for op, t in info.line_filters)
+                    if has_rx and has_neg:
+                        agg_ok = True
+                elif mode == "parser_filter" and "count_over_time" in info.metric_functions:
+                    has_p = fmt in info.parsers
+                    has_err_g = '__error__=""' in q_str.replace(" ", "")
+                    has_cmp = bool(re.search(rf"\|\s*{re.escape(num_field)}\s*(>|>=)\s*{threshold_val}\b", q_str))
+                    if has_p and has_err_g and has_cmp and _check_parser_before_field_filter(q_str) is None:
+                        agg_ok = True
                 elif mode in ("count", "sum_by") and "count_over_time" in info.metric_functions:
                     agg_ok = True
         if not agg_ok:
@@ -770,8 +856,8 @@ def _build_logql_aggregate_task(idx: int, rng: random.Random) -> ProceduralTask:
                 if not _has_number(ans, exact_peak, exact_int=False, rel_tol=0.01):
                     fails.append(f"wrong_peak_value_expected_{exact_peak}")
             else:
-                if not _has_number(ans, float(exact_count), exact_int=True):
-                    fails.append(f"wrong_count_expected_{exact_count}")
+                if not _has_number(ans, expected_val, exact_int=True):
+                    fails.append(f"wrong_count_expected_{int(expected_val)}")
             if mode == "sum_by" and target_svc not in ans.lower():
                 fails.append(f"missing_top_service_{target_svc}")
 
@@ -996,20 +1082,20 @@ def _build_multi_signal_rca_task(idx: int, rng: random.Random) -> ProceduralTask
                 results.append({"metric": {"service": s}, "value": [_BASE_EPOCH_S, str(val)]})
             if not results:
                 results = [{"metric": {"service": culprit}, "value": [_BASE_EPOCH_S, str(peak_val)]}]
-            return {"status": "success", "data": {"resultType": "vector", "result": results}}, False
+            return {"status": "success", "window": "1h", "data": {"resultType": "vector", "result": results}}, False
         if name == "query_loki_logs":
             logql = str(args.get("logql") or "")
             if not parse_logql(logql).valid:
                 return {"isError": True, "error": "LogQL syntax error"}, True
             logs = [
                 {"service": culprit, "level": "error", "line": f'level=error service={culprit} version={deploy_ver} msg="regression peak {metric_spec["name"]}={peak_val}" trace_id={trace_id}'},
-                {"service": false_lead, "level": "warn", "line": f'level=warn service={false_lead} msg="benign cache miss retry ok"'},
+                {"service": false_lead, "level": "warn", "line": f'level=warn service={false_lead} msg="benign retry ok"'},
             ]
             # Filter by service if specified
             sel = parse_logql(logql).stream_labels.get("service", set())
             if sel:
                 logs = [l for l in logs if l["service"] in sel]
-            return {"status": "success", "logs": logs, "count": len(logs)}, False
+            return {"status": "success", "window": "1h", "logs": logs, "count": len(logs)}, False
         if name == "search_traces":
             q = str(args.get("q") or "")
             if not parse_traceql(q).valid:
@@ -1049,10 +1135,12 @@ def _build_multi_signal_rca_task(idx: int, rng: random.Random) -> ProceduralTask
         return GradeResult(passed=(len(fails) == 0), score=round(score, 4), failed_checks=fails)
 
     prompt = (
-        f"Investigate a multi-service incident involving `{', '.join(all_svcs)}` using Prometheus, "
-        f"Loki, Tempo, and deployment events (`list_deployment_events`). Identify: (1) the single "
-        f"culprit service, (2) its exact deployed version, (3) its exact peak `{metric_spec['name']}` "
-        f"value, and (4) explicitly confirm which other services (including any benign warning noise) "
+        f"Investigate a `1h` multi-service incident across `{', '.join(all_svcs)}` "
+        f"(datasources: Prometheus `{_PROM_DS_UID}`, Loki `{_LOKI_DS_UID}`, Tempo `{_TEMPO_DS_UID}`; "
+        f"datasource discovery is optional). Query the telemetry signals and `list_deployment_events` "
+        f"(you can call them in parallel). Report concisely: (1) the single culprit service, "
+        f"(2) its exact deployed version, (3) its exact peak `{metric_spec['name']}` value, and "
+        f"(4) explicitly state that the other three services (including any benign warning noise) "
         f"are healthy / unaffected."
     )
 
@@ -1100,16 +1188,321 @@ def _build_multi_signal_rca_task(idx: int, rng: random.Random) -> ProceduralTask
     )
 
 
+# --- Category 5: promql_query ---
+
+PROMQL_TOOLS: list[dict[str, Any]] = [
+    {"type": "function", "function": {"name": "list_datasources", "description": "List configured Grafana datasources.", "parameters": {"type": "object", "properties": {}}}},
+    {"type": "function", "function": {"name": "list_prometheus_metric_names", "description": "List available Prometheus metric names.", "parameters": {"type": "object", "properties": {"datasourceUid": {"type": "string"}, "regex": {"type": "string"}}}}},
+    {"type": "function", "function": {"name": "query_prometheus", "description": "Execute a PromQL query against Prometheus.", "parameters": {"type": "object", "properties": {"datasourceUid": {"type": "string"}, "expr": {"type": "string"}}, "required": ["expr"]}}},
+]
+
+_HIST_METRICS_POOL: tuple[str, ...] = (
+    "rpc_duration_seconds",
+    "ingest_step_seconds",
+    "dispatch_roundtrip_seconds",
+    "ledger_commit_seconds",
+)
+
+
+def _hist_quantile_from_buckets(q: float, buckets: list[tuple[float, float]]) -> float:
+    total = buckets[-1][1]
+    rank = q * total
+    prev_le = 0.0
+    prev_v = 0.0
+    for le, v in buckets:
+        if math.isinf(le):
+            return prev_le
+        if v >= rank:
+            denom = v - prev_v
+            return le if denom <= 0 else prev_le + (le - prev_le) * (rank - prev_v) / denom
+        prev_le = le
+        prev_v = v
+    return buckets[-1][0]
+
+
+def _build_promql_query_task(idx: int, rng: random.Random) -> ProceduralTask:
+    from neutrino_o11y.grading.promql_checks import extract_promql_info
+
+    svcs = rng.sample(PROCEDURAL_SERVICES, 3)
+    target_svc = svcs[0]
+    mode = ("histogram_p95", "histogram_p99_top", "error_ratio", "gauge_agg", "topk_burn")[idx % 5]
+    hist_base = rng.choice(_HIST_METRICS_POOL)
+    hist_bucket = f"{hist_base}_bucket"
+    gauge_spec = rng.choice(_PROM_METRICS_POOL[:4])
+    gauge_name = gauge_spec["name"]
+
+    # Deterministic per-service counters & gauges
+    total_rates = {s: round(rng.uniform(40.0, 220.0), 1) for s in svcs}
+    err_ratios = {
+        svcs[0]: round(rng.uniform(0.065, 0.145), 4),
+        svcs[1]: round(rng.uniform(0.015, 0.045), 4),
+        svcs[2]: round(rng.uniform(0.002, 0.012), 4),
+    }
+    err_rates = {s: round(total_rates[s] * err_ratios[s], 4) for s in svcs}
+    # Recompute exact ratio from stored rates
+    exact_err_ratio = err_rates[target_svc] / total_rates[target_svc]
+    exact_err_pct = exact_err_ratio * 100.0
+    exact_burn_rate = exact_err_ratio / 0.01  # against 1% SLO budget
+
+    # Deterministic histogram buckets per service (svcs[0] slowest!)
+    def _make_buckets(slow: bool) -> list[tuple[float, float]]:
+        tot = 100.0
+        if slow:
+            return [
+                (0.1, 20.0),
+                (0.25, 45.0),
+                (0.5, 70.0),
+                (1.0, 88.0),
+                (2.0, 96.0),
+                (5.0, 99.6),
+                (10.0, tot),
+                (float("inf"), tot),
+            ]
+        return [
+            (0.1, 60.0),
+            (0.25, 86.0),
+            (0.5, 96.0),
+            (1.0, 99.2),
+            (2.0, tot),
+            (5.0, tot),
+            (10.0, tot),
+            (float("inf"), tot),
+        ]
+
+    # Slightly randomize bucket boundary values per task for diversity
+    jitter = round(rng.uniform(-3.0, 3.0), 1)
+    svc_buckets = {
+        svcs[0]: [(le, min(99.9, max(1.0, v + jitter)) if le in (1.0, 2.0) else v) for le, v in _make_buckets(True)],
+        svcs[1]: _make_buckets(False),
+        svcs[2]: _make_buckets(False),
+    }
+    exact_p95 = round(_hist_quantile_from_buckets(0.95, svc_buckets[target_svc]), 4)
+    exact_p99 = round(_hist_quantile_from_buckets(0.99, svc_buckets[target_svc]), 4)
+    gauge_max = {svcs[0]: round(rng.uniform(35.0, 420.0), 2), svcs[1]: round(rng.uniform(5.0, 22.0), 2), svcs[2]: round(rng.uniform(1.0, 9.0), 2)}
+    gauge_avg = {s: round(gauge_max[s] * rng.uniform(0.45, 0.72), 2) for s in svcs}
+    agg_fn = "max_over_time" if (idx // 5) % 2 == 0 else "avg_over_time"
+    exact_gauge = gauge_max[target_svc] if agg_fn == "max_over_time" else gauge_avg[target_svc]
+
+    known_metrics = sorted({hist_bucket, "rpc_calls_total", "dispatch_errors_total", gauge_name})
+
+    def _handler(name: str, args: dict[str, Any], sess: MockSession) -> tuple[dict[str, Any], bool]:
+        if name == "list_datasources":
+            return _datasources_payload(), False
+        if name == "list_prometheus_metric_names":
+            pat = str(args.get("regex", ""))
+            return {"metrics": [m for m in known_metrics if not pat or re.search(pat, m)]}, False
+        if name == "query_prometheus":
+            expr = str(args.get("expr") or args.get("query") or "")
+            syn = validate_promql_syntax(expr)
+            if not syn.passed:
+                return {"isError": True, "error": f"PromQL parse error: {syn.message}"}, True
+            info = extract_promql_info(expr)
+            ops = info.functions | info.aggregators
+
+            # Realistic anti-pattern guard: rate()/irate()/increase() on a gauge metric!
+            if gauge_name in info.metrics and any(f in info.functions for f in ("rate", "irate", "increase")):
+                return {
+                    "isError": True,
+                    "error": f"Invalid PromQL: '{gauge_name}' is a gauge metric; do not apply rate()/irate()/increase(). Use max_over_time() or avg_over_time() instead.",
+                }, True
+
+            # Histogram quantile guard: must group by le
+            if "histogram_quantile" in info.functions:
+                if "le" not in info.grouping_labels:
+                    return {
+                        "isError": True,
+                        "error": "histogram_quantile requires preserving the 'le' label via sum by (le) (...) or sum by (le, service) (...).",
+                    }, True
+                q_m = re.search(r"histogram_quantile\s*\(\s*(0?\.\d+)", expr)
+                q = float(q_m.group(1)) if q_m else 0.95
+                if "service" in info.grouping_labels:
+                    res = [
+                        {"metric": {"service": s}, "value": [_BASE_EPOCH_S, f"{_hist_quantile_from_buckets(q, svc_buckets[s]):.4f}"]}
+                        for s in svcs
+                    ]
+                else:
+                    matched_s = next((s for s in svcs if s in expr), target_svc)
+                    res = [{"metric": {"service": matched_s}, "value": [_BASE_EPOCH_S, f"{_hist_quantile_from_buckets(q, svc_buckets[matched_s]):.4f}"]}]
+                return {"status": "success", "data": {"resultType": "vector", "result": res}}, False
+
+            # Error ratio / burn rate
+            if "dispatch_errors_total" in info.metrics and "rpc_calls_total" in info.metrics and "/" in expr:
+                is_burn = bool(re.search(r"/\s*0\.01\b|\*\s*100\b", expr)) and ("0.01" in expr or "burn" in mode)
+                if "service" in info.grouping_labels or not any(f'service="{s}"' in expr for s in svcs):
+                    res = [
+                        {"metric": {"service": s}, "value": [_BASE_EPOCH_S, f"{(err_rates[s] / total_rates[s]) / (0.01 if is_burn and '0.01' in expr else 1.0):.6f}"]}
+                        for s in svcs
+                    ]
+                else:
+                    matched_s = next((s for s in svcs if f'service="{s}"' in expr), target_svc)
+                    val = err_rates[matched_s] / total_rates[matched_s]
+                    if "0.01" in expr:
+                        val /= 0.01
+                    res = [{"metric": {"service": matched_s}, "value": [_BASE_EPOCH_S, f"{val:.6f}"]}]
+                return {"status": "success", "data": {"resultType": "vector", "result": res}}, False
+
+            # topk over error rates
+            if "topk" in ops and "dispatch_errors_total" in info.metrics:
+                top_s = max(svcs, key=lambda s: err_rates[s])
+                return {
+                    "status": "success",
+                    "data": {"resultType": "vector", "result": [{"metric": {"service": top_s}, "value": [_BASE_EPOCH_S, f"{err_rates[top_s]:.4f}"]}]},
+                }, False
+
+            # Gauge over_time / plain selector
+            if gauge_name in info.metrics:
+                matched_s = next((s for s in svcs if f'service="{s}"' in expr), None)
+                src_map = gauge_avg if "avg_over_time" in info.functions else gauge_max
+                if matched_s:
+                    res = [{"metric": {"service": matched_s}, "value": [_BASE_EPOCH_S, f"{src_map[matched_s]:.2f}"]}]
+                else:
+                    res = [{"metric": {"service": s}, "value": [_BASE_EPOCH_S, f"{src_map[s]:.2f}"]} for s in svcs]
+                return {"status": "success", "data": {"resultType": "vector", "result": res}}, False
+
+            # Single counter rate selector
+            if "dispatch_errors_total" in info.metrics:
+                return {"status": "success", "data": {"resultType": "vector", "result": [{"metric": {"service": s}, "value": [_BASE_EPOCH_S, f"{err_rates[s]:.4f}"]} for s in svcs]}}, False
+            if "rpc_calls_total" in info.metrics:
+                return {"status": "success", "data": {"resultType": "vector", "result": [{"metric": {"service": s}, "value": [_BASE_EPOCH_S, f"{total_rates[s]:.2f}"]} for s in svcs]}}, False
+
+            return {"isError": True, "error": f"Unknown metric in query '{expr}'. Available: {known_metrics}"}, True
+        return {"isError": True, "error": f"Unknown tool '{name}'"}, True
+
+    if mode == "histogram_p95":
+        expected_val = exact_p95
+        oracle_q = f'histogram_quantile(0.95, sum by (le) (rate({hist_bucket}{{service="{target_svc}"}}[5m])))'
+        prompt = (
+            f'Using Prometheus (`{_PROM_DS_UID}`), compute the p95 latency of `{target_svc}` from histogram '
+            f'`{hist_bucket}` over `[5m]` using `histogram_quantile(0.95, sum by (le) (rate(...)))`. '
+            f'Report the latency in seconds.'
+        )
+        oracle_ans = f"The p95 latency for `{target_svc}` on `{hist_base}` is {exact_p95:.4f} seconds ({exact_p95 * 1000:.1f} ms)."
+    elif mode == "histogram_p99_top":
+        expected_val = exact_p99
+        oracle_q = f"histogram_quantile(0.99, sum by (le, service) (rate({hist_bucket}[5m])))"
+        prompt = (
+            f'Using Prometheus (`{_PROM_DS_UID}`), find the service with the highest p99 latency on '
+            f'`{hist_bucket}` over `[5m]` using `histogram_quantile(0.99, sum by (le, service) (rate(...)))`. '
+            f'Report the slowest service and its exact p99 latency in seconds.'
+        )
+        oracle_ans = f"The slowest service by p99 on `{hist_base}` is `{target_svc}` at {exact_p99:.4f} seconds ({exact_p99 * 1000:.1f} ms)."
+    elif mode == "error_ratio":
+        expected_val = exact_err_ratio
+        oracle_q = f'sum(rate(dispatch_errors_total{{service="{target_svc}"}}[5m])) / sum(rate(rpc_calls_total{{service="{target_svc}"}}[5m]))'
+        prompt = (
+            f'Using Prometheus (`{_PROM_DS_UID}`), compute the error ratio for `{target_svc}` over `[5m]` '
+            f'by dividing `rate(dispatch_errors_total)` by `rate(rpc_calls_total)`. Report the exact ratio or percentage.'
+        )
+        oracle_ans = f"The `[5m]` error ratio for `{target_svc}` is {exact_err_ratio:.4f} ({exact_err_pct:.2f}%)."
+    elif mode == "gauge_agg":
+        expected_val = exact_gauge
+        oracle_q = f'{agg_fn}({gauge_name}{{service="{target_svc}"}}[1h])'
+        prompt = (
+            f'Using Prometheus (`{_PROM_DS_UID}`), compute the `{agg_fn}` of gauge metric `{gauge_name}` '
+            f'for `{target_svc}` over `[1h]` (do NOT use `rate()` on a gauge!). Report the exact value.'
+        )
+        oracle_ans = f"The 1h `{agg_fn}` of `{gauge_name}` for `{target_svc}` is {exact_gauge:.2f}."
+    else:
+        expected_val = err_rates[target_svc]
+        oracle_q = "topk(1, sum by (service) (rate(dispatch_errors_total[5m])))"
+        prompt = (
+            f'Using Prometheus (`{_PROM_DS_UID}`), find the single service with the highest error rate '
+            f'on `dispatch_errors_total` over `[5m]` using `topk(1, sum by (service) (rate(...)))`. '
+            f'Report the winning service and its exact error rate (req/s).'
+        )
+        oracle_ans = f"The highest error rate service is `{target_svc}` at {err_rates[target_svc]:.4f} req/s."
+
+    def _grade(messages: list[dict[str, Any]], sess: MockSession) -> GradeResult:
+        fails: list[str] = []
+        valid_query = False
+        for h in sess.history:
+            if h.name != "query_prometheus" or h.is_error:
+                continue
+            expr = str(h.arguments.get("expr") or h.arguments.get("query") or "")
+            info = extract_promql_info(expr)
+            if not info.valid:
+                continue
+            ops = info.functions | info.aggregators
+            if mode == "histogram_p95":
+                if "histogram_quantile" in info.functions and "rate" in info.functions and "le" in info.grouping_labels and hist_bucket in info.metrics:
+                    valid_query = True
+            elif mode == "histogram_p99_top":
+                if "histogram_quantile" in info.functions and "rate" in info.functions and "le" in info.grouping_labels and "service" in info.grouping_labels and hist_bucket in info.metrics:
+                    valid_query = True
+            elif mode == "error_ratio":
+                if "rate" in info.functions and "dispatch_errors_total" in info.metrics and "rpc_calls_total" in info.metrics and "/" in expr:
+                    valid_query = True
+            elif mode == "gauge_agg":
+                if gauge_name in info.metrics and agg_fn in info.functions and not any(f in info.functions for f in ("rate", "irate", "increase")):
+                    valid_query = True
+            elif mode == "topk_burn":
+                if "topk" in ops and "rate" in info.functions and "dispatch_errors_total" in info.metrics:
+                    valid_query = True
+
+        if not valid_query:
+            fails.append(f"invalid_or_missing_promql_{mode}")
+
+        ans = _extract_final_assistant_text(messages)
+        if not ans:
+            return GradeResult(False, 0.0, fails + ["empty_final_response"])
+
+        if mode in ("histogram_p95", "histogram_p99_top"):
+            if not (_has_number(ans, expected_val, rel_tol=0.015) or _has_ms_value(ans, expected_val * 1000.0, rel_tol=0.02)):
+                fails.append(f"wrong_latency_expected_{expected_val}")
+        elif mode == "error_ratio":
+            if not (_has_number(ans, exact_err_ratio, rel_tol=0.015) or _has_number(ans, exact_err_pct, rel_tol=0.015)):
+                fails.append(f"wrong_ratio_expected_{exact_err_ratio:.4f}")
+        else:
+            if not _has_number(ans, expected_val, rel_tol=0.015):
+                fails.append(f"wrong_value_expected_{expected_val}")
+
+        if mode in ("histogram_p99_top", "topk_burn") and target_svc not in ans.lower():
+            fails.append(f"missing_top_service_{target_svc}")
+
+        total = 3 if mode in ("histogram_p99_top", "topk_burn") else 2
+        score = max(0.0, (total - len(fails)) / total)
+        return GradeResult(passed=(len(fails) == 0), score=round(score, 4), failed_checks=fails)
+
+    def _oracle() -> list[dict[str, Any]]:
+        s = _make_session()
+        msgs: list[dict[str, Any]] = [{"role": "user", "content": prompt}]
+        tcs = [_make_tool_call("c1", "query_prometheus", {"datasourceUid": _PROM_DS_UID, "expr": oracle_q})]
+        msgs.append({"role": "assistant", "content": "", "tool_calls": tcs})
+        res = s.call_tool("query_prometheus", {"datasourceUid": _PROM_DS_UID, "expr": oracle_q})
+        msgs.append({"role": "tool", "tool_call_id": "c1", "name": "query_prometheus", "content": res})
+        msgs.append({"role": "assistant", "content": oracle_ans})
+        return msgs
+
+    _make_session = lambda: MockSession(_handler)
+    return ProceduralTask(
+        task_id=f"proc-promql-{idx + 1:03d}",
+        category="promql_query",
+        prompt=prompt,
+        openai_tools=copy.deepcopy(PROMQL_TOOLS),
+        _session_factory=_make_session,
+        _grader=_grade,
+        _oracle_builder=_oracle,
+        metadata={
+            "mode": mode,
+            "service": target_svc,
+            "metric": gauge_name if mode == "gauge_agg" else hist_bucket,
+            "agg_fn": agg_fn if mode == "gauge_agg" else None,
+            "expected": expected_val,
+            "exact_burn_rate": round(exact_burn_rate, 3),
+        },
+    )
+
+
 # --- Public Generator ---
 
 def generate_procedural_tasks(
     seed: int = 2026,
-    n_per_category: int = 50,
+    n_per_category: int = 60,
     *,
     blocklist_path: Path | None = None,
     check_contamination: bool = True,
 ) -> list[ProceduralTask]:
-    """Generate seed-reproducible procedural observability tasks across 4 categories."""
+    """Generate seed-reproducible procedural observability tasks across 5 categories."""
     rng = random.Random(seed)
     local_terms, o11y_phrases = _get_blocklist(blocklist_path)
     tasks: list[ProceduralTask] = []
@@ -1122,6 +1515,8 @@ def generate_procedural_tasks(
         tasks.append(_build_tempo_trace_ms_task(i, rng))
     for i in range(n_per_category):
         tasks.append(_build_multi_signal_rca_task(i, rng))
+    for i in range(n_per_category):
+        tasks.append(_build_promql_query_task(i, rng))
 
     if check_contamination:
         for t in tasks:

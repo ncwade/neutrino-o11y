@@ -8,6 +8,7 @@
 | **Neutrino-2 + v5-r48 s=0.25 + KV-Safe RAG (4.84 GB + 75 MB)** | 18 | 18 | 61.1% (11/18) | 61.1% (11/18, k=1) | 0.8179 | 83.3% |
 | **Neutrino-2 + v3-fadapt s=0.50 (4.84 GB + 50 MB)** | 18 | 18 | 66.7% (12/18) | 66.7% (12/18, k=1) | 0.7933 | 83.3% |
 | **Neutrino-2 + soup-svd64-norm1 (s=1.46) + KV-Safe RAG (4.84 GB + 100 MB)** | 18 | 18 | 61.1% (11/18) | 61.1% (11/18, k=1) | 0.7836 | 83.3% |
+| **Neutrino-2 + soup-svd64-norm1 (s=1.46, KB25) + KV-Safe RAG (4.84 GB + 100 MB)** | 18 | 18 | 55.6% (10/18) | 55.6% (10/18, k=1) | 0.7665 | 83.3% |
 | **Neutrino-2 + soup-svd64 (50/30/20) (4.84 GB + 100 MB)** | 18 | 18 | 55.6% (10/18) | 55.6% (10/18, k=1) | 0.7550 | 77.8% |
 | **Neutrino-2 + soup-svd64 (50/30/20) + KV-Safe RAG (4.84 GB + 100 MB)** | 18 | 18 | 50.0% (9/18) | 50.0% (9/18, k=1) | 0.7416 | 83.3% |
 | **Neutrino-2 + v2-fadapt s=0.25 (4.84 GB + 2.19 MB)** | 18 | 18 | 55.6% (10/18) | 55.6% (10/18, k=1) | 0.7403 | 77.8% |
@@ -21,14 +22,14 @@
 
 ## Category Breakdown (Pass^k / Mean Reward)
 
-| Category | O11y-1 Flash (18-task slice, k=3) | Neutrino-2 + v3-fadapt s=0.50 + KV-Safe RAG (4.84 GB + 50 MB) | Neutrino-2 + v4-r128 s=0.20 + KV-Safe RAG (4.84 GB + 200 MB) | Neutrino-2 + v5-r48 s=0.25 + KV-Safe RAG (4.84 GB + 75 MB) | Neutrino-2 + v3-fadapt s=0.50 (4.84 GB + 50 MB) | Neutrino-2 + soup-svd64-norm1 (s=1.46) + KV-Safe RAG (4.84 GB + 100 MB) | Neutrino-2 + soup-svd64 (50/30/20) (4.84 GB + 100 MB) | Neutrino-2 + soup-svd64 (50/30/20) + KV-Safe RAG (4.84 GB + 100 MB) | Neutrino-2 + v2-fadapt s=0.25 (4.84 GB + 2.19 MB) | Neutrino-2 + KV-Safe RAG (4.84 GB) | Neutrino-2 + v6-rft-dpo s=0.50 + KV-Safe RAG (4.84 GB + 50 MB) | Neutrino-2 + v4-r128 s=0.50 + KV-Safe RAG (4.84 GB + 200 MB) | Neutrino-2 + v4-r128 s=0.50 (4.84 GB + 200 MB) | Neutrino-2 + v5-r48 s=0.25 (4.84 GB + 75 MB) | Neutrino-2 + v6-rft-dpo s=0.50 (4.84 GB + 50 MB) | Neutrino-2 + v3-r32 s=0.50 + Upgraded GW/KB (4.84 GB + 50 MB) |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `dashboarding` | 66.7% (0.932) | 33.3% (0.774) | 33.3% (0.832) | 33.3% (0.774) | 33.3% (0.832) | 33.3% (0.801) | 0.0% (0.629) | 0.0% (0.629) | 0.0% (0.499) | 0.0% (0.267) | 33.3% (0.600) | 33.3% (0.774) | 33.3% (0.832) | 0.0% (0.397) | 33.3% (0.333) | 0.0% (0.397) |
-| `grafana_api` | 100.0% (1.000) | 100.0% (1.000) | 100.0% (1.000) | 100.0% (1.000) | 100.0% (1.000) | 100.0% (1.000) | 100.0% (1.000) | 100.0% (1.000) | 100.0% (1.000) | 100.0% (1.000) | 100.0% (1.000) | 100.0% (1.000) | 100.0% (1.000) | 100.0% (1.000) | 100.0% (1.000) | 100.0% (1.000) |
-| `investigation` | 100.0% (1.000) | 66.7% (0.882) | 33.3% (0.549) | 33.3% (0.766) | 66.7% (0.765) | 66.7% (0.765) | 33.3% (0.549) | 33.3% (0.648) | 66.7% (0.765) | 33.3% (0.648) | 66.7% (0.765) | 33.3% (0.648) | 66.7% (0.765) | 66.7% (0.882) | 33.3% (0.648) | 33.3% (0.682) |
-| `loki_query` | 100.0% (1.000) | 33.3% (0.598) | 33.3% (0.598) | 33.3% (0.496) | 33.3% (0.496) | 0.0% (0.264) | 66.7% (0.756) | 0.0% (0.249) | 66.7% (0.741) | 66.7% (0.842) | 0.0% (0.338) | 33.3% (0.598) | 0.0% (0.338) | 66.7% (0.756) | 0.0% (0.233) | 0.0% (0.163) |
-| `prometheus_query` | 66.7% (0.957) | 100.0% (1.000) | 100.0% (1.000) | 100.0% (1.000) | 100.0% (1.000) | 100.0% (1.000) | 66.7% (0.930) | 100.0% (1.000) | 33.3% (0.566) | 66.7% (0.749) | 33.3% (0.745) | 33.3% (0.752) | 66.7% (0.749) | 33.3% (0.556) | 66.7% (0.930) | 66.7% (0.759) |
-| `tempo_query` | 66.7% (0.974) | 66.7% (0.923) | 100.0% (1.000) | 66.7% (0.872) | 66.7% (0.667) | 66.7% (0.872) | 66.7% (0.667) | 66.7% (0.923) | 66.7% (0.872) | 66.7% (0.872) | 66.7% (0.872) | 33.3% (0.538) | 33.3% (0.538) | 33.3% (0.333) | 33.3% (0.538) | 33.3% (0.590) |
+| Category | O11y-1 Flash (18-task slice, k=3) | Neutrino-2 + v3-fadapt s=0.50 + KV-Safe RAG (4.84 GB + 50 MB) | Neutrino-2 + v4-r128 s=0.20 + KV-Safe RAG (4.84 GB + 200 MB) | Neutrino-2 + v5-r48 s=0.25 + KV-Safe RAG (4.84 GB + 75 MB) | Neutrino-2 + v3-fadapt s=0.50 (4.84 GB + 50 MB) | Neutrino-2 + soup-svd64-norm1 (s=1.46) + KV-Safe RAG (4.84 GB + 100 MB) | Neutrino-2 + soup-svd64-norm1 (s=1.46, KB25) + KV-Safe RAG (4.84 GB + 100 MB) | Neutrino-2 + soup-svd64 (50/30/20) (4.84 GB + 100 MB) | Neutrino-2 + soup-svd64 (50/30/20) + KV-Safe RAG (4.84 GB + 100 MB) | Neutrino-2 + v2-fadapt s=0.25 (4.84 GB + 2.19 MB) | Neutrino-2 + KV-Safe RAG (4.84 GB) | Neutrino-2 + v6-rft-dpo s=0.50 + KV-Safe RAG (4.84 GB + 50 MB) | Neutrino-2 + v4-r128 s=0.50 + KV-Safe RAG (4.84 GB + 200 MB) | Neutrino-2 + v4-r128 s=0.50 (4.84 GB + 200 MB) | Neutrino-2 + v5-r48 s=0.25 (4.84 GB + 75 MB) | Neutrino-2 + v6-rft-dpo s=0.50 (4.84 GB + 50 MB) | Neutrino-2 + v3-r32 s=0.50 + Upgraded GW/KB (4.84 GB + 50 MB) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `dashboarding` | 66.7% (0.932) | 33.3% (0.774) | 33.3% (0.832) | 33.3% (0.774) | 33.3% (0.832) | 33.3% (0.801) | 0.0% (0.629) | 0.0% (0.629) | 0.0% (0.629) | 0.0% (0.499) | 0.0% (0.267) | 33.3% (0.600) | 33.3% (0.774) | 33.3% (0.832) | 0.0% (0.397) | 33.3% (0.333) | 0.0% (0.397) |
+| `grafana_api` | 100.0% (1.000) | 100.0% (1.000) | 100.0% (1.000) | 100.0% (1.000) | 100.0% (1.000) | 100.0% (1.000) | 100.0% (1.000) | 100.0% (1.000) | 100.0% (1.000) | 100.0% (1.000) | 100.0% (1.000) | 100.0% (1.000) | 100.0% (1.000) | 100.0% (1.000) | 100.0% (1.000) | 100.0% (1.000) | 100.0% (1.000) |
+| `investigation` | 100.0% (1.000) | 66.7% (0.882) | 33.3% (0.549) | 33.3% (0.766) | 66.7% (0.765) | 66.7% (0.765) | 66.7% (0.882) | 33.3% (0.549) | 33.3% (0.648) | 66.7% (0.765) | 33.3% (0.648) | 66.7% (0.765) | 33.3% (0.648) | 66.7% (0.765) | 66.7% (0.882) | 33.3% (0.648) | 33.3% (0.682) |
+| `loki_query` | 100.0% (1.000) | 33.3% (0.598) | 33.3% (0.598) | 33.3% (0.496) | 33.3% (0.496) | 0.0% (0.264) | 0.0% (0.338) | 66.7% (0.756) | 0.0% (0.249) | 66.7% (0.741) | 66.7% (0.842) | 0.0% (0.338) | 33.3% (0.598) | 0.0% (0.338) | 66.7% (0.756) | 0.0% (0.233) | 0.0% (0.163) |
+| `prometheus_query` | 66.7% (0.957) | 100.0% (1.000) | 100.0% (1.000) | 100.0% (1.000) | 100.0% (1.000) | 100.0% (1.000) | 66.7% (0.749) | 66.7% (0.930) | 100.0% (1.000) | 33.3% (0.566) | 66.7% (0.749) | 33.3% (0.745) | 33.3% (0.752) | 66.7% (0.749) | 33.3% (0.556) | 66.7% (0.930) | 66.7% (0.759) |
+| `tempo_query` | 66.7% (0.974) | 66.7% (0.923) | 100.0% (1.000) | 66.7% (0.872) | 66.7% (0.667) | 66.7% (0.872) | 100.0% (1.000) | 66.7% (0.667) | 66.7% (0.923) | 66.7% (0.872) | 66.7% (0.872) | 66.7% (0.872) | 33.3% (0.538) | 33.3% (0.538) | 33.3% (0.333) | 33.3% (0.538) | 33.3% (0.590) |
 
 ## Serving & KV-Cache Infrastructure Metrics (18-Task Live Docker)
 
@@ -36,6 +37,7 @@
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | **v6-rft-dpo s=0.50** *(RAG=off, fastest!)* | **1,979** | **109.9** | **3.29×** | 242/242 | **242/242** | 18 | **0** | **0** | **0** |
 | **v5-r48 s=0.25 + KV-Safe RAG** *(fastest RAG!)* | 2,090 | 116.1 | 3.11× | 214/214 | 213/214 | 18 | 1 | **0** | **0** |
+| **soup-svd64-norm1 (s=1.46, KB25) + RAG** *(W12 F1)* | 2,274 | 126.3 | 2.86× | 215/215 | 213/215 | 18 | 0 *(intra-task)* | **0** | **0** |
 | **v3-r32 s=0.50 + KV-Safe RAG** *(champion)* | 2,424 | 134.7 | 2.68× | 202/202 | 202/202 | 18 | **0** | **0** | 1 |
 | **v5-r48 s=0.25** *(RAG=off)* | 2,470 | 137.2 | 2.63× | 269/269 | **269/269** | 19 | **0** | **0** | 2 *(600s timeouts)* |
 | **v3-r32 s=0.50 + Upgraded GW/KB** *(W11 S2 neg)* | 2,485 | 138.1 | 2.62× | 226/226 | 224/226 | 17 | 0 *(intra-task)* | **0** | 1 *(600s timeout)* |
@@ -50,13 +52,9 @@
 | **soup-svd64 (50/30/20) + KV-Safe RAG** | 3,190 | 177.2 | 2.04× | 222/222 | 221/222 | 18 | 1 | **0** | **0** |
 | **v2-fadapt s=0.25** *(RAG=off)* | 3,204 | 178.0 | 2.03× | 285/286 | 283/286 | 17 | **0** | **0** | **0** |
 
-## Wave 11 Stage 3 Analysis — Procedural Multi-Turn RFT+DPO (`v6-rft-dpo`, `49.98 MB`)
+## Wave 12 Follow-Up 1 Analysis — `soup-svd64-norm1` on Restored 25-Chunk Wave 6 KB
 
-- Built 100% Apache-2.0 / Fermion §4.1 clean **200-task `ProceduralO11yEnv`** (`dashboard_extend`, `logql_aggregate`, `tempo_trace_ms`, `multi_signal_rca`; 0% contamination) + chunked DPO+SFT trainer (`inkling2_lora.py`, `rft_dpo.py`, frozen ref logp precompute, `L18..L23` trainable / all 384 tensors saved).
-- **Rollouts** (`Inkling-2-Mini-MLX-4bit` + `v3-mlx`, 36 tasks / 72 episodes in 60m cap): `37.5%` pass (`27/72`), `41.7%` Pass@1, `50.0%` Pass@k -> **`27` DPO pairs (`9` on-policy / `18` oracle fallback; `22` train / `3` val)** + `191` RFT SFT examples (`18.9%` replay).
-- **Training**: `val_loss 0.8304 → 0.7171 (-13.6%)`, `val_dpo_loss 0.6931 → 0.6197 (-10.6%)`, `val_margin 0.0000 → +0.1661`, `val_dpo_acc 0.00 → 0.67`, `peak_mem=21.74 GB`, `0` NaNs.
-- **24-task local**: `s=0.50`: **`75.0% (18/24), 70/79 (88.6%), 100% err rec (11/11), 4.42 steps, 21.32s, 26.9 tok/s`** | `s=0.25`: `75.0% (18/24), 70/79 (88.6%), 84.6% err rec (11/13), 22.17s, 27.8 tok/s`.
-- **Live Docker `grafana/o11y-bench` v1.1** (Wave 6 `ProxyConfig()` defaults):
-  - **`v6-rft-dpo s=0.50` (`RAG=off`)**: set the **all-time live speed record (`109.9s/trial` — `3.29×` speedup, `242/242` cached, `0` `pos=0`, `0` exceptions!)**, scoring `44.4% (8/18), 0.6138` Mean Reward.
-  - **`v6-rft-dpo s=0.50 + KV-Safe RAG`**: `50.0% (9/18), 0.7200` Mean Reward, `83.3%` Det Checks, `139.4s/trial`, **`0` exceptions** (`investigation 66.7% [0.765]`, `tempo_query 66.7% [0.872]`, `grafana_api 100%`).
-  - **Honest takeaway**: the RFT+DPO mechanics and speed/stability gains worked cleanly, but **`22` DPO training pairs (67% oracle fallback) on `L18..L23` only** was too small and over-sharpened brevity/style, drifting off **`v3-r32 s=0.50 + KV-Safe RAG` (`0.8628`, #1 champion)**. Scaling on-policy RFT+DPO will need ~10× more diverse on-policy preference pairs.
+- Apples-to-apples test of `soup-svd64-norm1 (s=1.46, norm_ratio=0.9987, 99.92 MB)` on exact Wave 6 `25`-chunk KB + `ProxyConfig()` defaults (`compact_prom=1`, Loki/Tempo/Dashboard `0`):
+  - **`55.6% (10/18), 0.7665 Mean Reward, 83.3% Det Checks, 126.3s/trial (2.86×), 0 exceptions, 0 intra-task KV resets`**.
+  - **Major pillar wins**: **`tempo_query = 100.0% (1.000)`** *(2nd local model ever at 100% Tempo, beats cloud `O11y-1 Flash` `66.7%`!)* and **`investigation = 66.7% (0.882)`** *(ties champion `v3-r32+RAG`!)*.
+  - **`v3-r32 s=0.50 + KV-Safe RAG` (`49.98 MB`, `0.8628`)** remains #1 overall champion; `soup-svd64-norm1` still beat Wave 10 raw `soup-svd64+RAG` (`0.7416`) by `+0.0249` / `-50.9s/trial`.

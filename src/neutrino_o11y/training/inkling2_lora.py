@@ -222,12 +222,18 @@ def banded_additive_mask_differentiable(
     return mask.astype(dtype)
 
 
+_ORIG_BANDED_MASK: Any = None
+
+
 @contextlib.contextmanager
 def patch_inkling2_for_training() -> Iterator[None]:
     """Temporarily replace Inkling2's non-differentiable banded mask kernel."""
+    global _ORIG_BANDED_MASK
     from mlx_vlm.models.inkling2 import language as ink2_lang
 
     orig_mask = ink2_lang.banded_additive_mask
+    if _ORIG_BANDED_MASK is None:
+        _ORIG_BANDED_MASK = orig_mask
     ink2_lang.banded_additive_mask = banded_additive_mask_differentiable
     try:
         yield
@@ -396,17 +402,12 @@ def forward_language_model_checkpointed(
     return lm._logits_from_norm(normed)
 
 
-def chunked_masked_ce_loss(
+def _forward_hidden_before_logits(
     lm: nn.Module,
     input_ids: mx.array,
-    target_start: int,
     use_checkpoint: bool = True,
-) -> tuple[mx.array, mx.array]:
-    """Compute completion-only cross-entropy over target tokens `[target_start, L)`.
-
-    Avoids materializing `[1, L, 200058]` logits over the entire prompt! Only
-    projects hidden states for the supervised assistant completion slice.
-    """
+) -> mx.array:
+    """Run looped Inkling2 transformer stack and return pre-norm hidden states."""
     tm = lm.model
     x = tm.embed(input_ids)
     blocks: list[mx.array] = []
@@ -451,15 +452,99 @@ def chunked_masked_ce_loss(
         if index < first_trainable_layer and layer_mod.is_block_boundary:
             blocks[-1] = mx.stop_gradient(blocks[-1])
 
-    h = tm.final_input(blocks, x)[..., 0, :]
+    return tm.final_input(blocks, x)[..., 0, :]
+
+
+def chunked_masked_ce_loss(
+    lm: nn.Module,
+    input_ids: mx.array,
+    target_start: int,
+    use_checkpoint: bool = True,
+) -> tuple[mx.array, mx.array]:
+    """Compute completion-only cross-entropy over target tokens `[target_start, L)`.
+
+    Avoids materializing `[1, L, 200058]` logits over the entire prompt! Only
+    projects hidden states for the supervised assistant completion slice.
+    """
+    h = _forward_hidden_before_logits(lm, input_ids, use_checkpoint=use_checkpoint)
     # Slice ONLY positions predicting target tokens [target_start, L) -> huge RAM savings (vocab=200k)!
     pos_start = max(0, target_start - 1)
     h_slice = h[:, pos_start:-1, :]
     targets = input_ids[:, pos_start + 1 :]
-    logits = lm._logits_from_norm(tm.norm(h_slice))
+    logits = lm._logits_from_norm(lm.model.norm(h_slice))
     loss = nn.losses.cross_entropy(logits.astype(mx.float32), targets, reduction="mean")
     n_toks = mx.array(targets.size, dtype=mx.float32)
     return loss, n_toks
+
+
+def sequence_target_logprob(
+    lm: nn.Module,
+    input_ids: mx.array,
+    target_start: int,
+    use_checkpoint: bool = True,
+) -> tuple[mx.array, mx.array, mx.array]:
+    """Compute `(sum_logp, mean_logp, n_toks)` over assistant target tokens `[target_start, L)`.
+
+    Uses vocab-sliced logits starting at `pos_start = max(0, target_start - 1)` so
+    prompt tokens never allocate `[1, L, 200058]` logit buffers.
+    """
+    h = _forward_hidden_before_logits(lm, input_ids, use_checkpoint=use_checkpoint)
+    pos_start = max(0, target_start - 1)
+    h_slice = h[:, pos_start:-1, :]
+    targets = input_ids[:, pos_start + 1 :]
+    if targets.size == 0:
+        zero = mx.array(0.0, dtype=mx.float32)
+        return zero, zero, zero
+    logits = lm._logits_from_norm(lm.model.norm(h_slice)).astype(mx.float32)
+    # Fused, numerically stable per-token log-prob = -cross_entropy(reduction="none")
+    tok_logp = -nn.losses.cross_entropy(logits, targets, reduction="none")
+    sum_logp = mx.sum(tok_logp)
+    n_toks = mx.array(targets.size, dtype=mx.float32)
+    mean_logp = sum_logp / n_toks
+    return sum_logp, mean_logp, n_toks
+
+
+def chunked_dpo_sft_loss(
+    lm: nn.Module,
+    chosen_ids: mx.array,
+    chosen_start: int,
+    rejected_ids: mx.array,
+    rejected_start: int,
+    ref_chosen_logp: float | mx.array,
+    ref_rejected_logp: float | mx.array,
+    *,
+    beta: float = 1.0,
+    sft_weight: float = 0.25,
+    use_checkpoint: bool = True,
+) -> tuple[mx.array, dict[str, mx.array]]:
+    """Length-normalized DPO loss on `mean_logp` plus chosen-response SFT NLL.
+
+    `logits_dpo = beta * ((pi_c - ref_c) - (pi_r - ref_r))`
+    `loss = -log_sigmoid(logits_dpo) + sft_weight * (-pi_c)`
+    """
+    _, pi_c_mean, n_c = sequence_target_logprob(lm, chosen_ids, chosen_start, use_checkpoint=use_checkpoint)
+    _, pi_r_mean, n_r = sequence_target_logprob(lm, rejected_ids, rejected_start, use_checkpoint=use_checkpoint)
+    ref_c = ref_chosen_logp.astype(mx.float32) if isinstance(ref_chosen_logp, mx.array) else mx.array(float(ref_chosen_logp), dtype=mx.float32)
+    ref_r = ref_rejected_logp.astype(mx.float32) if isinstance(ref_rejected_logp, mx.array) else mx.array(float(ref_rejected_logp), dtype=mx.float32)
+    beta_arr = mx.array(float(beta), dtype=mx.float32)
+    sft_w = mx.array(float(sft_weight), dtype=mx.float32)
+
+    dpo_margin = (pi_c_mean - ref_c) - (pi_r_mean - ref_r)
+    logits_dpo = beta_arr * dpo_margin
+    loss_dpo = -nn.log_sigmoid(logits_dpo)
+    nll_chosen = -pi_c_mean
+    total_loss = loss_dpo + sft_w * nll_chosen
+    metrics = {
+        "loss_dpo": loss_dpo,
+        "nll_chosen": nll_chosen,
+        "dpo_margin": dpo_margin,
+        "dpo_acc": (logits_dpo > 0).astype(mx.float32),
+        "pi_c_mean": pi_c_mean,
+        "pi_r_mean": pi_r_mean,
+        "n_chosen_toks": n_c,
+        "n_rejected_toks": n_r,
+    }
+    return total_loss, metrics
 
 
 def _build_synthetic_model(dtype: mx.Dtype = mx.bfloat16) -> nn.Module:
@@ -664,12 +749,12 @@ def save_mlx_lora_adapter(
     output_dir: Path,
     meta: dict[str, Any],
 ) -> dict[str, Any]:
-    """Save trainable LoRA tensors to `adapters.safetensors` + `adapter_config.json`."""
+    """Save ALL attached LoRA tensors (frozen + trainable) to `adapters.safetensors` + `adapter_config.json`."""
     output_dir.mkdir(parents=True, exist_ok=True)
     # Prefix with `language_model.` and remap custom MLP hook keys to fadapt_tool's canonical aliases (#130).
     weights: dict[str, mx.array] = {}
-    for k, v in tree_flatten(lm.trainable_parameters()):
-        if not ("lora_a" in k or "lora_b" in k):
+    for k, v in tree_flatten(lm.parameters()):
+        if not (k.endswith(".lora_a") or k.endswith(".lora_b")):
             continue
         mapped_k = k.replace(".mlp.gate_lora.", ".mlp.gate.").replace(".mlp_resid_lora.", ".mlp_resid.")
         full_k = mapped_k if mapped_k.startswith("language_model.") else f"language_model.{mapped_k}"
@@ -693,6 +778,76 @@ def save_mlx_lora_adapter(
     (output_dir / "adapter_config.json").write_text(json.dumps(cfg, indent=2), encoding="utf-8")
     size_mb = round(sf_path.stat().st_size / (1024 * 1024), 2)
     return {"adapter_file": str(sf_path), "size_mb": size_mb, "num_tensors": len(weights)}
+
+
+def load_mlx_lora_weights(
+    lm: nn.Module,
+    adapter_dir: Path | str,
+    *,
+    strict: bool = True,
+) -> dict[str, Any]:
+    """Load saved MLX LoRA safetensors into an Inkling-2 model with attached LoRA modules.
+
+    Reverses `save_mlx_lora_adapter()` canonical key remapping:
+    - strips leading `language_model.`
+    - `.mlp.gate.` -> `.mlp.gate_lora.`
+    - `.mlp_resid.` -> `.mlp_resid_lora.`
+    """
+    path = Path(adapter_dir)
+    if path.is_dir():
+        sf_path = path / "adapters.safetensors"
+        cfg_path = path / "adapter_config.json"
+    else:
+        sf_path = path
+        cfg_path = path.parent / "adapter_config.json"
+    if not sf_path.exists():
+        raise FileNotFoundError(f"Adapter weights file not found: {sf_path}")
+
+    raw_weights = mx.load(str(sf_path))
+    remapped: dict[str, mx.array] = {}
+    for k, v in raw_weights.items():
+        lk = k[len("language_model.") :] if k.startswith("language_model.") else k
+        lk = lk.replace(".mlp.gate.", ".mlp.gate_lora.").replace(".mlp_resid.", ".mlp_resid_lora.")
+        remapped[lk] = v
+
+    expected = dict(tree_flatten(lm.trainable_parameters()))
+    if not expected:
+        raise ValueError("Model has no attached trainable LoRA parameters; call attach_fadapt_lora() first.")
+
+    updates: list[tuple[str, mx.array]] = []
+    missing: list[str] = []
+    shape_errors: list[str] = []
+    for key, target in expected.items():
+        if key not in remapped:
+            missing.append(key)
+            continue
+        src = remapped[key]
+        if tuple(src.shape) != tuple(target.shape):
+            shape_errors.append(f"{key}: file={tuple(src.shape)} vs model={tuple(target.shape)}")
+            continue
+        updates.append((key, src.astype(target.dtype)))
+
+    extra = sorted(set(remapped.keys()) - set(expected.keys()))
+    if shape_errors:
+        raise ValueError(f"LoRA shape mismatch loading {sf_path}: {shape_errors[:5]}")
+    if strict and (missing or extra):
+        raise ValueError(
+            f"LoRA key mismatch loading {sf_path}: missing={len(missing)} {missing[:3]}, extra={len(extra)} {extra[:3]}"
+        )
+
+    lm.update(tree_unflatten(updates))
+    mx.eval(lm.trainable_parameters())
+
+    cfg: dict[str, Any] = {}
+    if cfg_path.exists():
+        cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+    return {
+        "adapter_file": str(sf_path),
+        "loaded_tensors": len(updates),
+        "missing_tensors": len(missing),
+        "extra_tensors": len(extra),
+        "config": cfg,
+    }
 
 
 def tokenize_masked_example(
@@ -963,15 +1118,490 @@ def train_inkling2_lora(
     return summary
 
 
+def train_inkling2_rft_dpo(
+    model_id: str,
+    pairs_jsonl: Path,
+    output_adapter_dir: Path,
+    summary_json: Path,
+    *,
+    init_adapter_dir: Path | None = None,
+    valid_pairs_jsonl: Path | None = None,
+    sft_jsonl: Path | None = None,
+    ref_cache_path: Path | None = None,
+    layers: list[int] | None = None,
+    train_layers: list[int] | None = None,
+    target_modules: tuple[str, ...] = ALL_FADAPT_MODULES,
+    rank: int = 32,
+    alpha: float = 64.0,
+    lr: float = 1.5e-5,
+    min_lr: float = 3e-6,
+    warmup_steps: int | None = None,
+    weight_decay: float = 0.05,
+    beta: float = 1.0,
+    sft_weight: float = 0.25,
+    sft_every: int = 4,
+    min_train_loss: float | None = 0.08,
+    early_stop_window: int = 10,
+    steps: int = 100,
+    grad_accum: int = 4,
+    max_seq_length: int = 2048,
+    eval_every: int = 20,
+    val_samples: int = 24,
+    seed: int = 42,
+    use_checkpoint: bool = True,
+) -> dict[str, Any]:
+    """Warm-started length-normalized DPO + SFT LoRA trainer for Inkling-2-Mini.
+
+    Precomputes frozen reference `mean_logp` values once prior to optimization
+    (zero second model copy in RAM) and decomposes each pair's backward pass
+    into separate chosen and rejected passes via the exact closed-form DPO
+    chain rule:
+        z = beta * ((pi_c - ref_c) - (pi_r - ref_r))
+        dL/d(pi_c) = -(beta * sigmoid(-z) + sft_weight)
+        dL/d(pi_r) = +(beta * sigmoid(-z))
+    This yields gradients identical to `chunked_dpo_sft_loss()` while keeping
+    peak activation memory equal to single-sequence SFT.
+    """
+    if "neutrino" in str(model_id).lower() or "fermion" in str(model_id).lower():
+        raise ValueError(f"LICENSE VIOLATION: model_id must be Apache-2.0 Inkling-2-Mini, got {model_id!r}")
+
+    mx.reset_peak_memory()
+    t_load = time.monotonic()
+    lm, tokenizer, load_meta = load_inkling2_text_only(model_id)
+    load_secs = round(time.monotonic() - t_load, 2)
+    print(f"Loaded text-only Inkling-2 in {load_secs}s: {json.dumps(load_meta)}", flush=True)
+
+    lora_meta = attach_fadapt_lora(
+        lm,
+        layer_ids=layers,
+        target_modules=target_modules,
+        rank=rank,
+        alpha=alpha,
+        dropout=0.0,
+        lora_dtype=mx.bfloat16,
+        seed=seed,
+    )
+    init_meta: dict[str, Any] | None = None
+    if init_adapter_dir is not None:
+        init_meta = load_mlx_lora_weights(lm, init_adapter_dir, strict=True)
+        print(f"Warm-started LoRA from {init_meta['adapter_file']} ({init_meta['loaded_tensors']} tensors)", flush=True)
+    else:
+        print(f"Attached fresh LoRA: {json.dumps(lora_meta)}", flush=True)
+
+    if train_layers is not None:
+        tl_set = set(int(i) for i in train_layers)
+        for idx, lyr in enumerate(lm.model.layers):
+            if idx not in tl_set:
+                lyr.freeze()
+        active_trainable = tree_flatten(lm.trainable_parameters())
+        active_params = sum(p.size for _, p in active_trainable)
+        print(
+            f"Froze non-train layers; optimizing layers={sorted(tl_set)} "
+            f"({len(active_trainable)} tensors, {active_params:,} params); "
+            f"all {lora_meta['trainable_tensors']} warm-started tensors will be saved.",
+            flush=True,
+        )
+
+    def _load_pairs(path: Path) -> list[tuple[list[int], int, list[int], int]]:
+        items: list[tuple[list[int], int, list[int], int]] = []
+        with path.open("r", encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line:
+                    continue
+                rec = json.loads(line)
+                c_tok = tokenize_masked_example(tokenizer, rec["chosen"], max_seq_length)
+                r_tok = tokenize_masked_example(tokenizer, rec["rejected"], max_seq_length)
+                if c_tok is not None and r_tok is not None:
+                    items.append((c_tok[0], c_tok[1], r_tok[0], r_tok[1]))
+        return items
+
+    def _load_sft(path: Path) -> list[tuple[list[int], int]]:
+        items: list[tuple[list[int], int]] = []
+        with path.open("r", encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line:
+                    continue
+                tok = tokenize_masked_example(tokenizer, json.loads(line), max_seq_length)
+                if tok is not None:
+                    items.append(tok)
+        return items
+
+    all_pairs = _load_pairs(pairs_jsonl)
+    if valid_pairs_jsonl is not None and valid_pairs_jsonl.exists():
+        train_pairs = all_pairs
+        val_pairs = _load_pairs(valid_pairs_jsonl)[:val_samples]
+    else:
+        n_val = max(1, min(val_samples, len(all_pairs) // 8)) if len(all_pairs) >= 8 else max(1, len(all_pairs) // 4)
+        val_pairs = all_pairs[-n_val:] if len(all_pairs) > n_val else all_pairs[:n_val]
+        train_pairs = all_pairs[:-n_val] if len(all_pairs) > n_val else all_pairs
+
+    if not train_pairs:
+        raise ValueError(f"No DPO pairs fit within max_seq_length={max_seq_length} from {pairs_jsonl}")
+
+    sft_data = _load_sft(sft_jsonl) if (sft_jsonl is not None and sft_jsonl.exists()) else []
+    print(
+        f"Tokenized train_pairs={len(train_pairs)} val_pairs={len(val_pairs)} "
+        f"sft_replay={len(sft_data)} (max_seq={max_seq_length})",
+        flush=True,
+    )
+
+    # Precompute (or load cached) frozen reference mean log-probs ONCE (no second model copy in RAM!)
+    # Runs in eval mode WITHOUT patch_inkling2_for_training() so it uses the fast fused Metal kernel.
+    t_ref = time.monotonic()
+    lm.eval()
+
+    import hashlib
+
+    def _pair_sig(p: tuple[list[int], int, list[int], int]) -> str:
+        c_ids, c_start, r_ids, r_start = p
+        h = hashlib.sha256(json.dumps([c_ids, c_start, r_ids, r_start]).encode()).hexdigest()
+        return h[:20]
+
+    ref_cache: dict[str, list[float]] = {}
+    if ref_cache_path is not None and ref_cache_path.exists():
+        ref_cache = json.loads(ref_cache_path.read_text(encoding="utf-8"))
+
+    def _precompute_refs(label: str, pairs: list[tuple[list[int], int, list[int], int]]) -> list[tuple[float, float]]:
+        refs: list[tuple[float, float]] = []
+        cache_dirty = False
+        for i, p in enumerate(pairs, start=1):
+            sig = _pair_sig(p)
+            if sig in ref_cache:
+                rc_val, rr_val = float(ref_cache[sig][0]), float(ref_cache[sig][1])
+                refs.append((rc_val, rr_val))
+                continue
+            c_ids, c_start, r_ids, r_start = p
+            _, rc_mean, _ = sequence_target_logprob(
+                lm, mx.array([c_ids], dtype=mx.int32), c_start, use_checkpoint=False
+            )
+            mx.eval(rc_mean)
+            rc_val = float(rc_mean.item())
+            mx.clear_cache()
+
+            _, rr_mean, _ = sequence_target_logprob(
+                lm, mx.array([r_ids], dtype=mx.int32), r_start, use_checkpoint=False
+            )
+            mx.eval(rr_mean)
+            rr_val = float(rr_mean.item())
+            mx.clear_cache()
+            ref_cache[sig] = [rc_val, rr_val]
+            cache_dirty = True
+            refs.append((rc_val, rr_val))
+            if i == 1 or i % 5 == 0 or i == len(pairs):
+                print(
+                    f"  ref[{label}] {i}/{len(pairs)} | peak_mem={mx.get_peak_memory()/1024**3:.2f} GB | elapsed={time.monotonic()-t_ref:.1f}s",
+                    flush=True,
+                )
+        if cache_dirty and ref_cache_path is not None:
+            ref_cache_path.parent.mkdir(parents=True, exist_ok=True)
+            ref_cache_path.write_text(json.dumps(ref_cache), encoding="utf-8")
+        return refs
+
+    train_refs = _precompute_refs("train", train_pairs)
+    val_refs = _precompute_refs("val", val_pairs)
+    ref_secs = round(time.monotonic() - t_ref, 2)
+    print(f"Precomputed/loaded frozen ref log-probs in {ref_secs}s", flush=True)
+
+    warmup = warmup_steps if warmup_steps is not None else max(5, steps // 10)
+    sched = optim.join_schedules(
+        [
+            optim.linear_schedule(lr * 0.1, lr, warmup),
+            optim.cosine_decay(lr, max(1, steps - warmup), min_lr),
+        ],
+        [warmup],
+    )
+    optimizer = optim.AdamW(learning_rate=sched, weight_decay=float(weight_decay))
+
+    def _weighted_mean_logp_loss(model: nn.Module, inp: mx.array, t_start: int, weight: float) -> mx.array:
+        _, mean_logp, _ = sequence_target_logprob(model, inp, t_start, use_checkpoint=use_checkpoint)
+        return mx.array(float(weight), dtype=mx.float32) * mean_logp
+
+    weighted_logp_grad = nn.value_and_grad(lm, _weighted_mean_logp_loss)
+
+    def _sft_loss_fn(model: nn.Module, inp: mx.array, t_start: int) -> mx.array:
+        loss, _ = chunked_masked_ce_loss(model, inp, t_start, use_checkpoint=use_checkpoint)
+        return loss
+
+    sft_loss_and_grad = nn.value_and_grad(lm, _sft_loss_fn)
+
+    def _eval_val() -> dict[str, float]:
+        lm.eval()
+        dpo_losses: list[float] = []
+        nll_losses: list[float] = []
+        margins: list[float] = []
+        accs: list[float] = []
+        for (c_ids, c_start, r_ids, r_start), (ref_c, ref_r) in zip(val_pairs, val_refs):
+            _, m = chunked_dpo_sft_loss(
+                lm,
+                mx.array([c_ids], dtype=mx.int32),
+                c_start,
+                mx.array([r_ids], dtype=mx.int32),
+                r_start,
+                ref_c,
+                ref_r,
+                beta=beta,
+                sft_weight=sft_weight,
+                use_checkpoint=False,
+            )
+            mx.eval(m["loss_dpo"], m["nll_chosen"], m["dpo_margin"], m["dpo_acc"])
+            dpo_losses.append(float(m["loss_dpo"].item()))
+            nll_losses.append(float(m["nll_chosen"].item()))
+            margins.append(float(m["dpo_margin"].item()))
+            accs.append(float(m["dpo_acc"].item()))
+            mx.clear_cache()
+        lm.train()
+        n = max(1, len(dpo_losses))
+        avg_dpo = sum(dpo_losses) / n
+        avg_nll = sum(nll_losses) / n
+        return {
+            "val_loss": round(avg_dpo + float(sft_weight) * avg_nll, 4),
+            "val_dpo_loss": round(avg_dpo, 4),
+            "val_nll_chosen": round(avg_nll, 4),
+            "val_margin": round(sum(margins) / n, 4),
+            "val_dpo_acc": round(sum(accs) / n, 4),
+        }
+
+    train_curve: list[dict[str, Any]] = []
+    val_curve: list[dict[str, Any]] = []
+
+    val0 = _eval_val()
+    val_curve.append({"step": 0, **val0})
+    best_val = val0["val_loss"]
+    best_step = 0
+    best_weights = tree_map(lambda a: mx.array(a), lm.trainable_parameters())
+    print(f"step   0 | {json.dumps(val0)} | peak_mem={mx.get_peak_memory()/1024**3:.2f} GB", flush=True)
+
+    t0 = time.monotonic()
+    pair_cursor = 0
+    sft_cursor = 0
+    recent_train_losses: list[float] = []
+    early_stopped_at: int | None = None
+    nan_aborted_at: int | None = None
+
+    lm.train()
+    with patch_inkling2_for_training():
+        for step in range(1, steps + 1):
+            accum_grads = None
+            step_loss = 0.0
+            step_dpo = 0.0
+            step_nll = 0.0
+            step_acc = 0.0
+            use_sft_slot = bool(sft_data) and (sft_every > 0) and (step % sft_every == 0)
+            n_dpo_slots = grad_accum - (1 if use_sft_slot and grad_accum > 1 else 0)
+
+            for _ in range(n_dpo_slots):
+                idx = pair_cursor % len(train_pairs)
+                pair_cursor += 1
+                c_ids, c_start, r_ids, r_start = train_pairs[idx]
+                ref_c, ref_r = train_refs[idx]
+                c_arr = mx.array([c_ids], dtype=mx.int32)
+                r_arr = mx.array([r_ids], dtype=mx.int32)
+
+                # Forward-only scalars using fast fused Metal kernel (eval mode, no grad needed)
+                # Saves peak RAM and cuts overhead vs running joint backward graph!
+                from mlx_vlm.models.inkling2 import language as _ink2_lang
+                _saved_mask = _ink2_lang.banded_additive_mask
+                _ink2_lang.banded_additive_mask = _ORIG_BANDED_MASK if _ORIG_BANDED_MASK is not None else _saved_mask
+                lm.eval()
+                try:
+                    _, pi_c_f, _ = sequence_target_logprob(lm, c_arr, c_start, use_checkpoint=False)
+                    mx.eval(pi_c_f)
+                    pc_val = float(pi_c_f.item())
+                    mx.clear_cache()
+                    _, pi_r_f, _ = sequence_target_logprob(lm, r_arr, r_start, use_checkpoint=False)
+                    mx.eval(pi_r_f)
+                    pr_val = float(pi_r_f.item())
+                    mx.clear_cache()
+                finally:
+                    _ink2_lang.banded_additive_mask = _saved_mask
+                    lm.train()
+
+                z = float(beta) * ((pc_val - ref_c) - (pr_val - ref_r))
+                # Numerically stable sigmoid(-z) and -log_sigmoid(z)
+                if z >= 0:
+                    sig_neg = math.exp(-z) / (1.0 + math.exp(-z))
+                    dpo_loss_val = math.log1p(math.exp(-z))
+                else:
+                    ez = math.exp(z)
+                    sig_neg = 1.0 / (1.0 + ez)
+                    dpo_loss_val = -z + math.log1p(ez)
+                nll_val = -pc_val
+                pair_total = dpo_loss_val + float(sft_weight) * nll_val
+                if not math.isfinite(pair_total):
+                    nan_aborted_at = step
+                    break
+
+                w_c = -(float(beta) * sig_neg + float(sft_weight))
+                w_r = +(float(beta) * sig_neg)
+
+                _, g_c = weighted_logp_grad(lm, c_arr, c_start, w_c)
+                if accum_grads is None:
+                    accum_grads = g_c
+                else:
+                    accum_grads = tree_map(lambda a, b: a + b, accum_grads, g_c)
+                mx.eval(accum_grads)
+                del g_c
+                mx.clear_cache()
+
+                _, g_r = weighted_logp_grad(lm, r_arr, r_start, w_r)
+                accum_grads = tree_map(lambda a, b: a + b, accum_grads, g_r)
+                mx.eval(accum_grads)
+                del g_r
+                mx.clear_cache()
+
+                step_loss += pair_total
+                step_dpo += dpo_loss_val
+                step_nll += nll_val
+                step_acc += 1.0 if z > 0.0 else 0.0
+
+            if nan_aborted_at is not None:
+                print(f"ABORT: non-finite loss detected at step {step}", flush=True)
+                break
+
+            if use_sft_slot and grad_accum > 1:
+                s_ids, s_start = sft_data[sft_cursor % len(sft_data)]
+                sft_cursor += 1
+                s_loss, g_s = sft_loss_and_grad(lm, mx.array([s_ids], dtype=mx.int32), s_start)
+                accum_grads = tree_map(lambda a, b: a + b, accum_grads, g_s) if accum_grads is not None else g_s
+                mx.eval(s_loss, accum_grads)
+                step_loss += float(s_loss.item())
+                del g_s
+                mx.clear_cache()
+
+            avg_grads = tree_map(lambda g: g / float(grad_accum), accum_grads)
+            grad_norm_sq = sum(
+                float(mx.sum(g.astype(mx.float32) * g.astype(mx.float32)).item())
+                for _, g in tree_flatten(avg_grads)
+            )
+            grad_norm = math.sqrt(grad_norm_sq)
+            if not math.isfinite(grad_norm):
+                nan_aborted_at = step
+                print(f"ABORT: non-finite grad_norm at step {step}", flush=True)
+                break
+            if grad_norm > 1.0:
+                avg_grads = tree_map(lambda g: g * (1.0 / (grad_norm + 1e-6)), avg_grads)
+
+            optimizer.update(lm, avg_grads)
+            mx.eval(lm.trainable_parameters(), optimizer.state)
+            del accum_grads, avg_grads
+            mx.clear_cache()
+
+            avg_loss = round(step_loss / grad_accum, 4)
+            avg_dpo = round(step_dpo / max(1, n_dpo_slots), 4)
+            avg_nll = round(step_nll / max(1, n_dpo_slots), 4)
+            avg_acc = round(step_acc / max(1, n_dpo_slots), 4)
+            recent_train_losses.append(avg_loss)
+            peak_gb = round(mx.get_peak_memory() / (1024**3), 3)
+            if step <= 5 or step % 5 == 0 or step == steps:
+                elapsed = round(time.monotonic() - t0, 1)
+                print(
+                    f"step {step:3d}/{steps} | loss={avg_loss:.4f} (dpo={avg_dpo:.4f} nll={avg_nll:.4f} acc={avg_acc:.2f}) | "
+                    f"gnorm={grad_norm:.3f} | peak_mem={peak_gb:.2f} GB | elapsed={elapsed}s",
+                    flush=True,
+                )
+                train_curve.append(
+                    {
+                        "step": step,
+                        "train_loss": avg_loss,
+                        "dpo_loss": avg_dpo,
+                        "nll_chosen": avg_nll,
+                        "dpo_acc": avg_acc,
+                        "peak_mem_gb": peak_gb,
+                    }
+                )
+
+            if step % eval_every == 0 or step == steps:
+                vstats = _eval_val()
+                val_curve.append({"step": step, **vstats})
+                print(f"step {step:3d}/{steps} | {json.dumps(vstats)} (best={best_val:.4f})", flush=True)
+                if vstats["val_loss"] <= best_val and vstats["val_dpo_acc"] >= 0.50:
+                    best_val = vstats["val_loss"]
+                    best_step = step
+                    best_weights = tree_map(lambda a: mx.array(a), lm.trainable_parameters())
+                elif best_step == 0 and vstats["val_loss"] <= best_val:
+                    best_val = vstats["val_loss"]
+                    best_step = step
+                    best_weights = tree_map(lambda a: mx.array(a), lm.trainable_parameters())
+
+            if should_early_stop(recent_train_losses, min_train_loss, window=early_stop_window):
+                early_stopped_at = step
+                rolling = sum(recent_train_losses[-early_stop_window:]) / early_stop_window
+                print(
+                    f"EARLY STOP at step {step}: rolling_{early_stop_window}_train_loss={rolling:.4f} <= {min_train_loss}",
+                    flush=True,
+                )
+                if step % eval_every != 0 and step != steps:
+                    vstats = _eval_val()
+                    val_curve.append({"step": step, **vstats})
+                    if vstats["val_loss"] <= best_val:
+                        best_val = vstats["val_loss"]
+                        best_step = step
+                        best_weights = tree_map(lambda a: mx.array(a), lm.trainable_parameters())
+                break
+
+    lm.update(best_weights)
+    mx.eval(lm.trainable_parameters())
+    saved = save_mlx_lora_adapter(lm, output_adapter_dir, lora_meta)
+
+    summary = {
+        "mode": "rft_dpo",
+        "model": model_id,
+        "init_adapter": str(init_adapter_dir) if init_adapter_dir else None,
+        "load_meta": load_meta,
+        "load_seconds": load_secs,
+        "ref_precompute_seconds": ref_secs,
+        "lora_meta": lora_meta,
+        "beta": float(beta),
+        "sft_weight": float(sft_weight),
+        "sft_every": int(sft_every),
+        "steps": steps,
+        "steps_completed": nan_aborted_at or early_stopped_at or steps,
+        "early_stopped_at": early_stopped_at,
+        "nan_aborted_at": nan_aborted_at,
+        "best_step": best_step,
+        "weight_decay": float(weight_decay),
+        "min_train_loss": min_train_loss,
+        "grad_accum": grad_accum,
+        "lr": lr,
+        "min_lr": min_lr,
+        "max_seq_length": max_seq_length,
+        "train_pairs_used": len(train_pairs),
+        "valid_pairs_used": len(val_pairs),
+        "sft_replay_used": len(sft_data),
+        "train_elapsed_seconds": round(time.monotonic() - t0, 2),
+        "peak_mem_gb": round(mx.get_peak_memory() / (1024**3), 3),
+        "initial_val": val0,
+        "best_val_loss": best_val,
+        "train_curve": train_curve,
+        "val_curve": val_curve,
+        "saved_adapter": saved,
+    }
+    summary_json.parent.mkdir(parents=True, exist_ok=True)
+    summary_json.write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    return summary
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Text-only MLX LoRA trainer for Inkling-2-Mini.")
     parser.add_argument("--preflight", action="store_true", help="Run tiny synthetic VJP & parity check (no downloads).")
+    parser.add_argument("--mode", choices=("sft", "rft_dpo"), default="sft")
     parser.add_argument("--model", default="lmstudio-community/Inkling-2-Mini-MLX-4bit")
+    parser.add_argument("--init-adapter", type=Path, default=None, help="Optional MLX LoRA dir to warm-start from.")
     parser.add_argument("--train-jsonl", type=Path, default=Path("data/synth_o11y/inkling2/train.jsonl"))
     parser.add_argument("--valid-jsonl", type=Path, default=Path("data/synth_o11y/inkling2/valid.jsonl"))
+    parser.add_argument("--pairs-jsonl", type=Path, default=Path("data/rft_dpo/dpo_pairs.jsonl"))
+    parser.add_argument("--valid-pairs-jsonl", type=Path, default=None)
+    parser.add_argument("--sft-jsonl", type=Path, default=None)
+    parser.add_argument("--ref-cache", type=Path, default=None)
+    parser.add_argument("--beta", type=float, default=1.0)
+    parser.add_argument("--sft-weight", type=float, default=0.25)
+    parser.add_argument("--sft-every", type=int, default=4)
     parser.add_argument("--output-dir", type=Path, default=Path("artifacts/adapters/inkling2-mini-o11y-mlx"))
     parser.add_argument("--summary-json", type=Path, default=Path("artifacts/logs/inkling2-mini-o11y-summary.json"))
     parser.add_argument("--layers", type=str, default="", help="Optional layer range e.g. '6-23' or '0-23'.")
+    parser.add_argument("--train-layers", type=str, default="", help="Optional subset of attached layers to optimize in rft_dpo mode (e.g. '18-23').")
     parser.add_argument("--modules", type=str, default="q_proj,k_proj,v_proj,o_proj,gate_proj")
     parser.add_argument("--rank", type=int, default=8)
     parser.add_argument("--alpha", type=float, default=16.0)
@@ -1003,31 +1633,72 @@ def main(argv: list[str] | None = None) -> int:
         else:
             layer_ids = [int(x) for x in args.layers.split(",") if x.strip()]
 
+    train_layer_ids: list[int] | None = None
+    if args.train_layers.strip():
+        if "-" in args.train_layers:
+            a, b = args.train_layers.split("-", 1)
+            train_layer_ids = list(range(int(a), int(b) + 1))
+        else:
+            train_layer_ids = [int(x) for x in args.train_layers.split(",") if x.strip()]
+
     target_modules = tuple(m.strip() for m in args.modules.split(",") if m.strip())
-    summary = train_inkling2_lora(
-        model_id=args.model,
-        train_jsonl=args.train_jsonl,
-        valid_jsonl=args.valid_jsonl,
-        output_adapter_dir=args.output_dir,
-        summary_json=args.summary_json,
-        layers=layer_ids,
-        target_modules=target_modules,
-        rank=args.rank,
-        alpha=args.alpha,
-        lr=args.lr,
-        min_lr=args.min_lr,
-        warmup_steps=args.warmup_steps,
-        weight_decay=args.weight_decay,
-        min_train_loss=args.min_train_loss,
-        early_stop_window=args.early_stop_window,
-        steps=args.steps,
-        grad_accum=args.grad_accum,
-        max_seq_length=args.max_seq_length,
-        eval_every=args.eval_every,
-        val_samples=args.val_samples,
-        seed=args.seed,
-        use_checkpoint=not args.no_checkpoint,
-    )
+    if args.mode == "rft_dpo":
+        summary = train_inkling2_rft_dpo(
+            model_id=args.model,
+            pairs_jsonl=args.pairs_jsonl,
+            output_adapter_dir=args.output_dir,
+            summary_json=args.summary_json,
+            init_adapter_dir=args.init_adapter,
+            valid_pairs_jsonl=args.valid_pairs_jsonl,
+            sft_jsonl=args.sft_jsonl,
+            ref_cache_path=args.ref_cache,
+            layers=layer_ids,
+            train_layers=train_layer_ids,
+            target_modules=target_modules,
+            rank=args.rank,
+            alpha=args.alpha,
+            lr=args.lr,
+            min_lr=args.min_lr if args.min_lr is not None else 3e-6,
+            warmup_steps=args.warmup_steps,
+            weight_decay=args.weight_decay,
+            beta=args.beta,
+            sft_weight=args.sft_weight,
+            sft_every=args.sft_every,
+            min_train_loss=args.min_train_loss,
+            early_stop_window=args.early_stop_window,
+            steps=args.steps,
+            grad_accum=args.grad_accum,
+            max_seq_length=args.max_seq_length,
+            eval_every=args.eval_every,
+            val_samples=args.val_samples,
+            seed=args.seed,
+            use_checkpoint=not args.no_checkpoint,
+        )
+    else:
+        summary = train_inkling2_lora(
+            model_id=args.model,
+            train_jsonl=args.train_jsonl,
+            valid_jsonl=args.valid_jsonl,
+            output_adapter_dir=args.output_dir,
+            summary_json=args.summary_json,
+            layers=layer_ids,
+            target_modules=target_modules,
+            rank=args.rank,
+            alpha=args.alpha,
+            lr=args.lr,
+            min_lr=args.min_lr,
+            warmup_steps=args.warmup_steps,
+            weight_decay=args.weight_decay,
+            min_train_loss=args.min_train_loss,
+            early_stop_window=args.early_stop_window,
+            steps=args.steps,
+            grad_accum=args.grad_accum,
+            max_seq_length=args.max_seq_length,
+            eval_every=args.eval_every,
+            val_samples=args.val_samples,
+            seed=args.seed,
+            use_checkpoint=not args.no_checkpoint,
+        )
     print(json.dumps(summary, indent=2))
     return 0
 

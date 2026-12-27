@@ -345,5 +345,270 @@ def test_v5_early_stop_and_exact_number_grounding() -> None:
         assert len([m for m in rec["messages"] if m["role"] == "tool"]) == 1
 
 
+def test_inkling2_load_lora_and_chunked_dpo_sft_loss(tmp_path: Path) -> None:
+    pytest.importorskip("mlx_vlm")
+    import math
+    import mlx.core as mx
+    import mlx.nn as nn
+    from mlx.utils import tree_flatten, tree_map
+
+    from neutrino_o11y.training.inkling2_lora import (
+        ALL_FADAPT_MODULES,
+        ATTN_LORA_MODULES,
+        _build_synthetic_model,
+        attach_fadapt_lora,
+        chunked_dpo_sft_loss,
+        load_mlx_lora_weights,
+        patch_inkling2_for_training,
+        save_mlx_lora_adapter,
+        sequence_target_logprob,
+    )
+
+    # 1. Round-trip save -> load across all 8 FADAPT01 modules (incl. mlp_gate & mlp_resid canonical keys)
+    lm_src = _build_synthetic_model(dtype=mx.bfloat16)
+    meta_src = attach_fadapt_lora(lm_src, target_modules=ALL_FADAPT_MODULES, rank=4, alpha=8.0, seed=11)
+    for layer in lm_src.model.layers:
+        layer.self_attn.rel_proj = (mx.random.normal(layer.self_attn.rel_proj.shape) * 0.05).astype(mx.bfloat16)
+        for mod_name in ALL_FADAPT_MODULES:
+            m = (
+                getattr(layer.self_attn, mod_name)
+                if mod_name in ATTN_LORA_MODULES
+                else (layer.mlp.gate_lora if mod_name == "mlp_gate" else layer.mlp_resid_lora)
+            )
+            m.lora_b = (mx.random.normal(m.lora_b.shape) * 0.02).astype(mx.bfloat16)
+    mx.eval(lm_src.trainable_parameters())
+
+    adapter_dir = tmp_path / "lora_r4"
+    save_mlx_lora_adapter(lm_src, adapter_dir, meta_src)
+
+    lm_dst = _build_synthetic_model(dtype=mx.bfloat16)
+    attach_fadapt_lora(lm_dst, target_modules=ALL_FADAPT_MODULES, rank=4, alpha=8.0, seed=99)
+    load_info = load_mlx_lora_weights(lm_dst, adapter_dir, strict=True)
+    assert load_info["loaded_tensors"] == meta_src["trainable_tensors"]
+    assert load_info["missing_tensors"] == 0
+    assert load_info["extra_tensors"] == 0
+
+    src_flat = dict(tree_flatten(lm_src.trainable_parameters()))
+    dst_flat = dict(tree_flatten(lm_dst.trainable_parameters()))
+    for k in src_flat:
+        assert float(mx.max(mx.abs(src_flat[k].astype(mx.float32) - dst_flat[k].astype(mx.float32))).item()) == 0.0
+
+    # Shape mismatch must raise clearly
+    lm_bad = _build_synthetic_model(dtype=mx.bfloat16)
+    attach_fadapt_lora(lm_bad, target_modules=ALL_FADAPT_MODULES, rank=8, alpha=16.0, seed=1)
+    with pytest.raises(ValueError, match="shape mismatch"):
+        load_mlx_lora_weights(lm_bad, adapter_dir, strict=True)
+
+    # 2. Verify sequence_target_logprob + chunked_dpo_sft_loss forward & VJP gradients
+    # (Use float32 when running on MLX CPU device since GatherMM::eval requires float32 on CPU.)
+    work_dtype = mx.float32 if mx.default_device() == mx.cpu else mx.bfloat16
+    lm_work = _build_synthetic_model(dtype=work_dtype)
+    attach_fadapt_lora(lm_work, target_modules=ALL_FADAPT_MODULES, rank=4, alpha=8.0, lora_dtype=work_dtype, seed=11)
+    for layer in lm_work.model.layers:
+        layer.self_attn.rel_proj = (mx.random.normal(layer.self_attn.rel_proj.shape) * 0.05).astype(work_dtype)
+        for mod_name in ALL_FADAPT_MODULES:
+            m = (
+                getattr(layer.self_attn, mod_name)
+                if mod_name in ATTN_LORA_MODULES
+                else (layer.mlp.gate_lora if mod_name == "mlp_gate" else layer.mlp_resid_lora)
+            )
+            m.lora_b = (mx.random.normal(m.lora_b.shape) * 0.02).astype(work_dtype)
+    mx.eval(lm_work.parameters())
+
+    chosen_ids = mx.random.randint(0, 1000, (1, 32))
+    rejected_ids = mx.random.randint(0, 1000, (1, 36))
+    c_start, r_start = 16, 16
+
+    with patch_inkling2_for_training():
+        lm_work.eval()
+        sum_lp, mean_lp, n_toks = sequence_target_logprob(lm_work, chosen_ids, c_start, use_checkpoint=False)
+        _, ref_r_mean, _ = sequence_target_logprob(lm_work, rejected_ids, r_start, use_checkpoint=False)
+        mx.eval(sum_lp, mean_lp, n_toks, ref_r_mean)
+        assert int(n_toks.item()) == 32 - c_start
+        assert float(sum_lp.item()) == pytest.approx(float(mean_lp.item()) * float(n_toks.item()), rel=1e-4)
+
+        ref_c = float(mean_lp.item())
+        ref_r = float(ref_r_mean.item())
+        beta, sft_w = 1.0, 0.25
+
+        # At pi == ref, DPO loss must equal ln(2) and margin must be 0
+        lm_work.train()
+
+        def _dpo_loss_fn(model):
+            loss, _metrics = chunked_dpo_sft_loss(
+                model,
+                chosen_ids,
+                c_start,
+                rejected_ids,
+                r_start,
+                ref_c,
+                ref_r,
+                beta=beta,
+                sft_weight=sft_w,
+                use_checkpoint=True,
+            )
+            return loss
+
+        loss_0, metrics_0 = chunked_dpo_sft_loss(
+            lm_work, chosen_ids, c_start, rejected_ids, r_start, ref_c, ref_r,
+            beta=beta, sft_weight=sft_w, use_checkpoint=False,
+        )
+        mx.eval(loss_0, metrics_0["loss_dpo"], metrics_0["dpo_margin"])
+        assert float(metrics_0["dpo_margin"].item()) == pytest.approx(0.0, abs=1e-5)
+        assert float(metrics_0["loss_dpo"].item()) == pytest.approx(math.log(2.0), abs=1e-5)
+
+        val_joint, grads_joint = nn.value_and_grad(lm_work, _dpo_loss_fn)(lm_work)
+        mx.eval(val_joint, grads_joint)
+        assert math.isfinite(float(val_joint.item()))
+
+        flat_g = tree_flatten(grads_joint)
+        nz = sum(1 for _, g in flat_g if float(mx.max(mx.abs(g)).item()) > 0.0)
+        assert nz == meta_src["trainable_tensors"]
+
+        # Verify exact gradient parity with decomposed chosen/rejected chain-rule pass
+        sig_neg = 0.5  # since z == 0
+        w_c = -(beta * sig_neg + sft_w)
+        w_r = +(beta * sig_neg)
+
+        def _w_logp(model, ids, start, w):
+            _, mp, _ = sequence_target_logprob(model, ids, start, use_checkpoint=True)
+            return mx.array(w, dtype=mx.float32) * mp
+
+        _, g_c = nn.value_and_grad(lm_work, _w_logp)(lm_work, chosen_ids, c_start, w_c)
+        _, g_r = nn.value_and_grad(lm_work, _w_logp)(lm_work, rejected_ids, r_start, w_r)
+        grads_decomp = tree_map(lambda a, b: a + b, g_c, g_r)
+        mx.eval(grads_decomp)
+
+        flat_j = dict(flat_g)
+        flat_d = dict(tree_flatten(grads_decomp))
+        max_diff = max(
+            float(mx.max(mx.abs(flat_j[k].astype(mx.float32) - flat_d[k].astype(mx.float32))).item())
+            for k in flat_j
+        )
+        assert max_diff < 1e-2
+
+
+def test_rft_dpo_parsing_compaction_and_pair_construction() -> None:
+    from neutrino_o11y.grading.procedural_env import generate_procedural_tasks
+    from neutrino_o11y.training.rft_dpo import (
+        _assert_apache_base_model,
+        apply_gateway_compactors,
+        build_rft_dpo_datasets,
+        parse_inkling2_output,
+    )
+
+    # 1. Fermion §4.1 guard
+    with pytest.raises(ValueError, match="LICENSE VIOLATION"):
+        _assert_apache_base_model("neutrino-2-mac")
+
+    # 2. Inkling-2 output parser (tool call w/ "args" + thinking strip + stop token)
+    raw = (
+        "<|message_model|><|content_thinking|>Need to query Loki metrics.<|end_message|>"
+        '<|message_model|>query_loki_logs<|content_invoke_tool_json|>{"name":"query_loki_logs","args":{"query":"count_over_time({job=\\"x\\"}[5m])"}}<|end_message|>'
+        "<|content_model_end_sampling|>"
+    )
+    msg = parse_inkling2_output(raw)
+    assert msg["role"] == "assistant"
+    assert msg["content"] == ""
+    assert msg["reasoning_content"] == "Need to query Loki metrics."
+    assert len(msg["tool_calls"]) == 1
+    assert msg["tool_calls"][0]["function"]["name"] == "query_loki_logs"
+    assert msg["tool_calls"][0]["function"]["arguments"] == {"query": 'count_over_time({job="x"}[5m])'}
+
+    # Plain text response
+    txt_msg = parse_inkling2_output("<|message_model|><|content_text|>Root cause is amber-ledger.<|end_message|><|content_model_end_sampling|>")
+    assert txt_msg["content"] == "Root cause is amber-ledger."
+    assert "tool_calls" not in txt_msg
+
+    # Unclosed thinking block truncated at max_new_tokens must not leak into visible content
+    trunc_msg = parse_inkling2_output("<|message_model|><|content_thinking|>Need convert UnixNano to ms...")
+    assert trunc_msg["content"] == ""
+    assert "UnixNano" in trunc_msg["reasoning_content"]
+
+    # 3. Pair construction across mixed pass/fail, all-fail (oracle fallback), and all-pass
+    tools = [{"type": "function", "function": {"name": "query_loki_logs", "parameters": {}}}]
+    base_msgs = [
+        {"role": "system", "content": "sys"},
+        {"role": "user", "content": "How many errors?"},
+    ]
+    good_call = {"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "query_loki_logs", "arguments": {"query": "sum(count_over_time({app=\"a\"}[1h]))"}}}]}
+    bad_call = {"role": "assistant", "content": "", "tool_calls": [{"id": "c2", "type": "function", "function": {"name": "query_loki_logs", "arguments": {"query": "{app=\"a\"}", "limit": 50}}}]}
+    good_final = {"role": "assistant", "content": "Exact count is 412."}
+    bad_final = {"role": "assistant", "content": "There are 50 errors."}
+    tool_resp_good = {"role": "tool", "tool_call_id": "c1", "name": "query_loki_logs", "content": '{"result":412}'}
+    tool_resp_bad = {"role": "tool", "tool_call_id": "c2", "name": "query_loki_logs", "content": '{"returned_lines":50}'}
+
+    rollout_records = [
+        # Mixed pass + fail -> on-policy DPO pair aligned at shared diverging turn 2
+        {
+            "task_id": "t-mixed",
+            "category": "logql_aggregate",
+            "tools": tools,
+            "oracle_messages": base_msgs + [good_call, tool_resp_good, good_final],
+            "rollouts": [
+                {"temperature": 0.2, "messages": base_msgs + [bad_call, tool_resp_bad, bad_final], "passed": False, "score": 0.0, "failed_checks": ["truncated_count"]},
+                {"temperature": 0.6, "messages": base_msgs + [good_call, tool_resp_good, good_final], "passed": True, "score": 1.0, "failed_checks": []},
+            ],
+        },
+        # All fail -> oracle fallback DPO pair + oracle SFT fallback
+        {
+            "task_id": "t-allfail",
+            "category": "tempo_trace_ms",
+            "tools": tools,
+            "oracle_messages": base_msgs + [good_call, tool_resp_good, good_final],
+            "rollouts": [
+                {"temperature": 0.2, "messages": base_msgs + [bad_call, tool_resp_bad, bad_final], "passed": False, "score": 0.25, "failed_checks": ["wrong_unit_ns"]},
+                {"temperature": 0.6, "messages": base_msgs + [bad_call, tool_resp_bad, bad_final], "passed": False, "score": 0.0, "failed_checks": ["truncated_trace_id"]},
+            ],
+        },
+        # All pass -> no DPO pair, kept in SFT pool
+        {
+            "task_id": "t-allpass",
+            "category": "dashboard_extend",
+            "tools": tools,
+            "oracle_messages": base_msgs + [good_call, tool_resp_good, good_final],
+            "rollouts": [
+                {"temperature": 0.2, "messages": base_msgs + [good_call, tool_resp_good, good_final], "passed": True, "score": 1.0, "failed_checks": []},
+            ],
+        },
+    ]
+
+    replay = [{"id": "rep-1", "source": "NousResearch/hermes-function-calling-v1", "task_category": "replay", "tools": tools, "messages": base_msgs + [good_final]}]
+    train_pairs, valid_pairs, rft_sft, stats = build_rft_dpo_datasets(rollout_records, replay_records=replay, val_fraction=0.0, seed=42)
+    assert len(train_pairs) == 2
+    assert len(valid_pairs) == 0
+    assert stats["dpo_on_policy_pairs"] == 1
+    assert stats["dpo_oracle_pairs"] == 1
+    assert stats["sft_on_policy_trajs"] == 2
+    assert stats["sft_oracle_trajs"] == 1
+    assert stats["sft_replay_examples"] == 1
+    assert stats["replan_flags"]["all_zero_pass"] is False
+    assert stats["replan_flags"]["above_95_pass"] is False
+
+    by_task = {p["task_id"]: p for p in train_pairs}
+    # Shared-prefix diverging turn alignment catches exact tool-call mistake at turn 2!
+    assert by_task["t-mixed"]["alignment"] == "shared_prefix_turn_2"
+    assert by_task["t-mixed"]["chosen"]["messages"][-1]["tool_calls"][0]["function"]["arguments"] == {"query": 'sum(count_over_time({app="a"}[1h]))'}
+    assert by_task["t-mixed"]["rejected"]["messages"][-1]["tool_calls"][0]["function"]["arguments"] == {"query": '{app="a"}', "limit": 50}
+    # Hardest negative (score 0.25) chosen over score 0.0
+    assert by_task["t-allfail"]["chosen_source"] == "oracle_fallback"
+    assert by_task["t-allfail"]["rejected_failed_checks"] == ["wrong_unit_ns"]
+
+    # 4. Verify live compatibility with ProceduralO11yEnv + Stage 2 gateway compactors (idempotent)
+    tasks = generate_procedural_tasks(seed=2026, n_per_category=1)
+    assert len(tasks) == 4
+    for task in tasks:
+        sess = task.reset()
+        oracle = task.oracle_trajectory()
+        assert oracle and oracle[-1]["role"] == "assistant"
+        for m in oracle:
+            if m.get("role") == "tool":
+                c1 = apply_gateway_compactors(m["content"])
+                c2 = apply_gateway_compactors(c1)
+                assert c1 == c2
+        assert sess is not None
+
+
+
 
 

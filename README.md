@@ -6,19 +6,20 @@ Standalone container inspector & `.fadapt` converter tooling is also published s
 
 ## Headline Benchmark Results (Apple M3 Pro, 36 GB RAM, macOS 27.2.1)
 
-### Wave 14 — Multi-Trial `k=3` Live Docker `grafana/o11y-bench` v1.1 (54 Trials / Model)
+### Waves 14–15 — Multi-Trial `k=3` Live Docker `grafana/o11y-bench` v1.1 (54 Trials / Model)
 
-Apples-to-apples multi-trial reliability comparison on the exact 18-task stratified slice (`k=3`, `54` trials/checkpoint, `--ctx 64k --kv auto`, `FERMION_CONV_CACHE_MAX_TOKENS=65536`, `--n-concurrent 2`, Wave 6 `ProxyConfig()` defaults + 25-chunk KB). Full per-task reliability matrix in [reports/o11y_bench_v1_1_k3_comparison.md](reports/o11y_bench_v1_1_k3_comparison.md).
+Apples-to-apples multi-trial reliability comparison on the exact 18-task stratified slice (`k=3`, `54` trials/checkpoint, `--ctx 64k --kv auto`, `FERMION_CONV_CACHE_MAX_TOKENS=65536`, `--n-concurrent 2`, 25-chunk KB; Wave 15 adds `GW15A`: `compact_tempo_metrics=True` `-92.5%` + `max_tool_chars=48000`). Full per-task reliability matrix in [reports/o11y_bench_v1_1_k3_comparison.md](reports/o11y_bench_v1_1_k3_comparison.md).
 
-| System | Adapter | Pass@1 (54t) | **Pass^3 (3/3)** | **Pass@3 (>=1/3)** | **Mean Reward** | Det Checks | Harbor Off. | 3/3 / Flaky / 0/3 | Avg Trial | Cached | Intra `pos=0` | 5xx | Exc |
+| System | Adapter | **Pass@1 (54t)** | **Pass^3 (3/3)** | Pass@3 (>=1/3) | **Mean Reward** | Det Checks | Harbor Off. | 3/3 / Flaky / 0/3 | Avg Trial | Cached | Intra `pos=0` | 5xx | Exc |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: | ---: | ---: | ---: | ---: | ---: |
 | **O11y-1 Flash** *(cloud ref)* | — | 94.4% (51/54) | 83.3% (15/18) | — | 0.9773 *(0.9721 off.)* | 98.2% | 0.9721 | — | — | — | — | — | — |
-| **Neutrino-2 + v7-rft-dpo s=0.35 + KV-Safe RAG** | 49.98 MB | 50.0% (27/54) | 27.8% (5/18) | **77.8%** (14/18) | **0.7595** *(+0.0617 vs v3)* | 85.2% | 0.089 | 5 / 9 / **4** | 141.1s *(2.56×)* | **704/704** | 1 | **0** | 2 |
-| **Neutrino-2 + v8-rft-dpo s=0.50 + KV-Safe RAG** | 49.98 MB | 47.1% (24/51, *3 err*) | **33.3%** (6/18) | 55.6% (10/18) | 0.7186 *(+0.0208 vs v3)* | 85.2% | 0.076 | **6** / **4** / 8 | **122.3s** *(2.95×)* | **638/638** | **0** | **0** | **1** |
-| **Neutrino-2 + v7-rft-dpo s=0.35 + GW15A** *(t=0.1, W15A)* | 49.98 MB | **50.9%** (27/53, *1 err*) | **33.3%** (6/18) | 66.7% (12/18) | 0.7001 | 81.5% | 0.061 | **6** / 6 / 6 | 132.5s *(2.73×)* | **834/834** | **0** | **0** | 3 |
-| **Neutrino-2 + v3-r32 s=0.50 + KV-Safe RAG** | 49.98 MB | 50.0% (26/52, *2 err*) | **33.3%** (6/18) | 66.7% (12/18) | 0.6978 | **87.0%** | **0.091** | **6** / 6 / 6 | 126.9s *(2.85×)* | **690/690** | **0** | **0** | **1** |
+| **Neutrino-2 + v9-rft-dpo s=0.25 + GW15A** *(k=3 champ!)* | **49.98 MB** | **54.9%** (28/51, *3 err*) | **33.3%** (6/18) | 66.7% (12/18) | **0.7979** *(+0.1001 vs v3!)* | 79.6% | 0.070 | **6** / 6 / 6 | 129.2s *(2.80×)* | **603/603** | 1 | **0** | **0** |
+| **Neutrino-2 + v7-rft-dpo s=0.35 + KV-Safe RAG** | 49.98 MB | 50.0% (27/54) | 27.8% (5/18) | **77.8%** (14/18) | 0.7595 *(+0.0617 vs v3)* | 85.2% | 0.089 | 5 / 9 / **4** | 141.1s *(2.56×)* | **704/704** | 1 | **0** | 2 |
+| **Neutrino-2 + v8-rft-dpo s=0.50 + KV-Safe RAG** | 49.98 MB | 47.1% (24/51, *3 err*) | **33.3%** (6/18) | 55.6% (10/18) | 0.7186 *(+0.0208 vs v3)* | 85.2% | 0.076 | **6** / **4** / 8 | **122.3s** *(2.95×)* | **638/638** | **0** | **0** | 1 |
+| **Neutrino-2 + v7-rft-dpo s=0.35 + GW15A** *(t=0.1, W15A)* | 49.98 MB | 50.9% (27/53, *1 err*) | **33.3%** (6/18) | 66.7% (12/18) | 0.7001 | 81.5% | 0.061 | **6** / 6 / 6 | 132.5s *(2.73×)* | **834/834** | **0** | **0** | 3 |
+| **Neutrino-2 + v3-r32 s=0.50 + KV-Safe RAG** | 49.98 MB | 50.0% (26/52, *2 err*) | **33.3%** (6/18) | 66.7% (12/18) | 0.6978 | **87.0%** | **0.091** | **6** / 6 / 6 | 126.9s *(2.85×)* | **690/690** | **0** | **0** | 1 |
 
-> **Key `k=3` takeaways**: Single-trial `k=1` masked large variance (`v3`: `0.8628` vs `v7`: `0.8249`). Over **54 trials each**, **`v7-rft-dpo s=0.35 + KV-Safe RAG`** leads `Mean Reward` (**`0.7595`**, `+0.0617` vs `v3`) and `Pass@3` (**`77.8%`**, `14/18`), while Round 2 **`v8-rft-dpo s=0.50 + KV-Safe RAG`** cut flakiness (**`9 → 4` flaky tasks**), tied #1 **`Pass^3` (`33.3%`, incl. first local `33.3%` on `prometheus_query`)**, led **`tempo_query` (`0.838`)**, and set the fastest `k=3` runtime (**`122.3s/t`**, `638/638` cached, `0` intra-task `pos=0`). Round 2's lower `dashboarding` (`0.609`) traces to `dashboard_extend` DPO turns (`3.5k–5.7k` tok) exceeding `max_seq=2560`.
+> **Key `k=3` takeaways**: Across **270 live `k=3` Docker trials**, **every on-policy RFT+DPO checkpoint beat SFT `v3-r32` (`0.6978`)**. **`v9-rft-dpo s=0.25 + GW15A` (`49.98 MB`)** is the **#1 local `k=3` champion**: **`0.7979` Mean Reward (`+0.1001` vs `v3`, `+0.0384` vs `v7`), `54.9%` Pass@1, tied #1 `Pass^3` (`33.3%`), `0` Harbor exceptions across 54 trials (`list-services-traces 3/3 [1.0]`), `loki_query 0.866 (33.3% Pass^3)`, and `tempo_query 0.847`**. `GW15A` `compact_tempo_metrics=True` (`-92.5%`) eliminated `ContextWindowExceededError` across all 126 Wave 15 trials (`default temp` beat `t=0.1` by avoiding greedy repetition loops).
 
 ### Waves 5–6 & 8–13 — Live Docker `grafana/o11y-bench` v1.1 (Stratified 18-Task Subset, 3 × 6 Categories)
 

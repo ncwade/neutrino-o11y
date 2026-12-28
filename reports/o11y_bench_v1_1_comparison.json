@@ -16958,5 +16958,13 @@
       ]
     }
   },
-  "w14_k3_comparison_report": "reports/o11y_bench_v1_1_k3_comparison.json"
+  "w14_k3_comparison_report": "reports/o11y_bench_v1_1_k3_comparison.json",
+  "w15_k3_champion": {
+    "key": "v9_rft_dpo_s025_gw15a_rag_k3",
+    "label": "Neutrino-2 + v9-rft-dpo s=0.25 + GW15A",
+    "pass_at_1": 0.549,
+    "pass_pow_3": 0.3333,
+    "mean_reward": 0.7979,
+    "harbor_exceptions": 0
+  }
 }

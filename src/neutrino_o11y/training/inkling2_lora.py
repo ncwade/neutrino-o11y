@@ -1185,6 +1185,100 @@ def probe_best_train_layers(
     return chosen, results
 
 
+def probe_max_seq_for_layers(
+    lm: nn.Module,
+    *,
+    train_layers: tuple[int, ...] | list[int] = (18, 19, 20, 21, 22, 23),
+    candidate_seqs: tuple[int, ...] = (5120, 4096, 3584, 3072),
+    max_mem_gb: float = 24.5,
+    completion_tokens: int = 512,
+    use_checkpoint: bool = True,
+) -> tuple[int, list[dict[str, Any]]]:
+    """Select the longest swap-free `max_seq_length` for `train_layers` via 1 worst-case fwd+bwd pass.
+
+    Projects logits only over the final `completion_tokens` positions (matching real
+    `dashboard_extend` completions), stops at the first candidate with `peak_mem_gb <= max_mem_gb`,
+    and falls back to the smallest candidate if none fit.
+    """
+    tl_set = set(int(i) for i in train_layers)
+    for idx, lyr in enumerate(lm.model.layers):
+        if idx in tl_set:
+            lyr.unfreeze(keys=["lora_a", "lora_b"], recurse=True)
+        else:
+            lyr.freeze()
+
+    vocab_hi = max(2, int(getattr(lm.config, "unpadded_vocab_size", 1000)))
+    results: list[dict[str, Any]] = []
+    chosen: int | None = None
+
+    def _probe_loss(model: nn.Module, inp: mx.array, t_start: int) -> mx.array:
+        _, mp, _ = sequence_target_logprob(model, inp, t_start, use_checkpoint=use_checkpoint)
+        return -mp
+
+    for seq_len in candidate_seqs:
+        s_len = int(seq_len)
+        t_start = max(1, s_len - int(completion_tokens))
+        arr = mx.random.randint(0, min(vocab_hi, 1000), (1, s_len), dtype=mx.int32)
+        mx.clear_cache()
+        mx.reset_peak_memory()
+        lm.train()
+        t0 = time.monotonic()
+        oom_err: str | None = None
+        peak_gb = float("inf")
+        elapsed_s = 0.0
+        try:
+            with patch_inkling2_for_training():
+                loss, grads = nn.value_and_grad(lm, _probe_loss)(lm, arr, t_start)
+                mx.eval(loss, grads)
+            elapsed_s = round(time.monotonic() - t0, 2)
+            peak_gb = round(mx.get_peak_memory() / (1024**3), 3)
+            del grads, loss
+        except (RuntimeError, MemoryError) as exc:
+            oom_err = str(exc)[:200]
+            elapsed_s = round(time.monotonic() - t0, 2)
+        del arr
+        mx.clear_cache()
+
+        ok = (oom_err is None) and (peak_gb <= float(max_mem_gb))
+        rec: dict[str, Any] = {
+            "seq_len": s_len,
+            "completion_tokens": min(int(completion_tokens), s_len - 1),
+            "peak_mem_gb": peak_gb if math.isfinite(peak_gb) else None,
+            "step_seconds": elapsed_s,
+            "within_budget": ok,
+        }
+        if oom_err is not None:
+            rec["error"] = oom_err
+        results.append(rec)
+        print(f"  probe_seq {s_len}: {json.dumps(rec)}", flush=True)
+        if ok:
+            chosen = s_len
+            break
+
+    if chosen is None:
+        chosen = int(candidate_seqs[-1])
+    return chosen, results
+
+
+def log_surviving_pair_counts(
+    raw_records: list[dict[str, Any]],
+    kept_indices: list[int],
+    label: str = "train",
+) -> dict[str, int]:
+    """Count and print per-category DPO pairs surviving `max_seq_length` filtering."""
+    raw_by_cat: dict[str, int] = {}
+    kept_by_cat: dict[str, int] = {}
+    kept_set = set(kept_indices)
+    for idx, rec in enumerate(raw_records):
+        cat = str(rec.get("task_category", "unknown"))
+        raw_by_cat[cat] = raw_by_cat.get(cat, 0) + 1
+        if idx in kept_set:
+            kept_by_cat[cat] = kept_by_cat.get(cat, 0) + 1
+    summary_parts = [f"{c}:{kept_by_cat.get(c, 0)}/{raw_by_cat[c]}" for c in sorted(raw_by_cat)]
+    print(f"  surviving[{label}] ({len(kept_indices)}/{len(raw_records)}): " + ", ".join(summary_parts), flush=True)
+    return dict(sorted(kept_by_cat.items()))
+
+
 def train_inkling2_rft_dpo(
     model_id: str,
     pairs_jsonl: Path,
@@ -1198,6 +1292,8 @@ def train_inkling2_rft_dpo(
     layers: list[int] | None = None,
     train_layers: list[int] | None = None,
     auto_probe_layers: bool = False,
+    auto_probe_max_seq: bool = False,
+    probe_seq_candidates: tuple[int, ...] = (5120, 4096, 3584, 3072),
     probe_max_peak_gb: float = 24.5,
     probe_max_step_seconds: float = 90.0,
     target_modules: tuple[str, ...] = ALL_FADAPT_MODULES,
@@ -1272,45 +1368,74 @@ def train_inkling2_rft_dpo(
             flush=True,
         )
 
-    def _load_pairs(path: Path) -> list[tuple[list[int], int, list[int], int]]:
+    def _load_pairs_with_cats(path: Path, seq_lim: int) -> tuple[list[tuple[list[int], int, list[int], int]], list[dict[str, Any]], list[int]]:
         items: list[tuple[list[int], int, list[int], int]] = []
+        raw_recs: list[dict[str, Any]] = []
+        kept_idxs: list[int] = []
         with path.open("r", encoding="utf-8") as fh:
             for line in fh:
                 line = line.strip()
                 if not line:
                     continue
                 rec = json.loads(line)
-                c_tok = tokenize_masked_example(tokenizer, rec["chosen"], max_seq_length)
-                r_tok = tokenize_masked_example(tokenizer, rec["rejected"], max_seq_length)
+                idx = len(raw_recs)
+                raw_recs.append(rec)
+                c_tok = tokenize_masked_example(tokenizer, rec["chosen"], seq_lim)
+                r_tok = tokenize_masked_example(tokenizer, rec["rejected"], seq_lim)
                 if c_tok is not None and r_tok is not None:
                     items.append((c_tok[0], c_tok[1], r_tok[0], r_tok[1]))
-        return items
+                    kept_idxs.append(idx)
+        return items, raw_recs, kept_idxs
 
-    def _load_sft(path: Path) -> list[tuple[list[int], int]]:
+    def _load_sft(path: Path, seq_lim: int) -> list[tuple[list[int], int]]:
         items: list[tuple[list[int], int]] = []
         with path.open("r", encoding="utf-8") as fh:
             for line in fh:
                 line = line.strip()
                 if not line:
                     continue
-                tok = tokenize_masked_example(tokenizer, json.loads(line), max_seq_length)
+                tok = tokenize_masked_example(tokenizer, json.loads(line), seq_lim)
                 if tok is not None:
                     items.append(tok)
         return items
 
-    all_pairs = _load_pairs(pairs_jsonl)
+    seq_probe_results: list[dict[str, Any]] | None = None
+    if auto_probe_max_seq:
+        target_probe_layers = train_layers if train_layers is not None else list(range(18, 24))
+        print(
+            f"Probing longest swap-free max_seq for layers={target_probe_layers} "
+            f"candidates={probe_seq_candidates} max_mem_gb={probe_max_peak_gb}...",
+            flush=True,
+        )
+        max_seq_length, seq_probe_results = probe_max_seq_for_layers(
+            lm,
+            train_layers=target_probe_layers,
+            candidate_seqs=probe_seq_candidates,
+            max_mem_gb=probe_max_peak_gb,
+            use_checkpoint=use_checkpoint,
+        )
+        print(f"Auto-selected max_seq_length={max_seq_length}", flush=True)
+
+    all_pairs, all_raw_pairs, all_kept_idxs = _load_pairs_with_cats(pairs_jsonl, max_seq_length)
+    train_pairs_by_cat: dict[str, int]
+    valid_pairs_by_cat: dict[str, int]
     if valid_pairs_jsonl is not None and valid_pairs_jsonl.exists():
         train_pairs = all_pairs
-        val_pairs = _load_pairs(valid_pairs_jsonl)[:val_samples]
+        train_pairs_by_cat = log_surviving_pair_counts(all_raw_pairs, all_kept_idxs, label="train")
+        val_all, val_raw, val_kept = _load_pairs_with_cats(valid_pairs_jsonl, max_seq_length)
+        val_pairs = val_all[:val_samples]
+        valid_pairs_by_cat = log_surviving_pair_counts(val_raw, val_kept[:val_samples], label="val")
     else:
         n_val = max(1, min(val_samples, len(all_pairs) // 8)) if len(all_pairs) >= 8 else max(1, len(all_pairs) // 4)
         val_pairs = all_pairs[-n_val:] if len(all_pairs) > n_val else all_pairs[:n_val]
         train_pairs = all_pairs[:-n_val] if len(all_pairs) > n_val else all_pairs
+        train_pairs_by_cat = log_surviving_pair_counts(all_raw_pairs, all_kept_idxs[:-n_val] if len(all_pairs) > n_val else all_kept_idxs, label="train")
+        valid_pairs_by_cat = log_surviving_pair_counts(all_raw_pairs, all_kept_idxs[-n_val:] if len(all_pairs) > n_val else all_kept_idxs[:n_val], label="val")
 
     if not train_pairs:
         raise ValueError(f"No DPO pairs fit within max_seq_length={max_seq_length} from {pairs_jsonl}")
 
-    sft_data = _load_sft(sft_jsonl) if (sft_jsonl is not None and sft_jsonl.exists()) else []
+    sft_data = _load_sft(sft_jsonl, max_seq_length) if (sft_jsonl is not None and sft_jsonl.exists()) else []
     print(
         f"Tokenized train_pairs={len(train_pairs)} val_pairs={len(val_pairs)} "
         f"sft_replay={len(sft_data)} (max_seq={max_seq_length})",
@@ -1659,6 +1784,9 @@ def train_inkling2_rft_dpo(
         "lora_meta": lora_meta,
         "train_layers": sorted(train_layers) if train_layers is not None else None,
         "layer_probe_results": probe_results,
+        "seq_probe_results": seq_probe_results,
+        "train_pairs_by_category": train_pairs_by_cat,
+        "valid_pairs_by_category": valid_pairs_by_cat,
         "beta": float(beta),
         "sft_weight": float(sft_weight),
         "sft_every": int(sft_every),
@@ -1709,6 +1837,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--layers", type=str, default="", help="Optional layer range e.g. '6-23' or '0-23'.")
     parser.add_argument("--train-layers", type=str, default="", help="Optional subset of attached layers to optimize in rft_dpo mode (e.g. '18-23').")
     parser.add_argument("--auto-probe-layers", action="store_true", help="Auto-select deepest swap-free range among L12-23 / L15-23 / L18-23.")
+    parser.add_argument("--auto-probe-max-seq", action="store_true", help="Auto-select longest swap-free max_seq_length (5120->4096->3584->3072) for train_layers.")
+    parser.add_argument("--probe-seq-candidates", type=str, default="5120,4096,3584,3072")
     parser.add_argument("--probe-max-peak-gb", type=float, default=24.5)
     parser.add_argument("--probe-max-step-seconds", type=float, default=90.0)
     parser.add_argument("--modules", type=str, default="q_proj,k_proj,v_proj,o_proj,gate_proj")
@@ -1764,6 +1894,8 @@ def main(argv: list[str] | None = None) -> int:
             layers=layer_ids,
             train_layers=train_layer_ids,
             auto_probe_layers=args.auto_probe_layers,
+            auto_probe_max_seq=args.auto_probe_max_seq,
+            probe_seq_candidates=tuple(int(x.strip()) for x in args.probe_seq_candidates.split(",") if x.strip()),
             probe_max_peak_gb=args.probe_max_peak_gb,
             probe_max_step_seconds=args.probe_max_step_seconds,
             target_modules=target_modules,

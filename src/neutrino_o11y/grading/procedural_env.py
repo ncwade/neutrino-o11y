@@ -371,7 +371,333 @@ RCA_TOOLS: list[dict[str, Any]] = [
 
 # --- Category 1: dashboard_extend ---
 
+_RANGE_VAR_RE = re.compile(r"\[\s*\$\{?__range\}?\s*\]")
+
+
+def _normalize_grafana_promql(expr: str) -> str:
+    """Substitute Grafana's [$__range] / [${__range}] so promql_parser validates syntax."""
+    return _RANGE_VAR_RE.sub("[5m]", expr or "")
+
+
+def _has_range_var_max_over_time(expr: str, metric: str, svc: str | None = None) -> bool:
+    """True iff expr uses max_over_time(<metric>...[$__range]) or [${__range}]."""
+    if "max_over_time" not in (expr or ""):
+        return False
+    if metric not in expr:
+        return False
+    if not _RANGE_VAR_RE.search(expr):
+        return False
+    if svc and svc not in expr:
+        return False
+    return validate_promql_syntax(_normalize_grafana_promql(expr)).passed
+
+
+def _build_dashboard_range_patch_task(idx: int, rng: random.Random) -> ProceduralTask:
+    """Tasks proc-dash-101..120: $__range peak/ratio stat panels + surgical patch_dashboard."""
+    svc, peer_svc = rng.sample(PROCEDURAL_SERVICES, 2)
+    n_seeded = rng.randint(3, 4)
+    uid = f"{svc}-range-{idx + 1:03d}"
+    title = f"{svc} Range View {idx + 1:03d}"
+    target_metric = rng.choice(_PROM_METRICS_POOL[:4])  # gauge metric for max_over_time[$__range]
+    m_name = target_metric["name"]
+    m_title = target_metric["title"]
+    m_unit = target_metric["unit"]
+
+    cmp_panel_title = f"{svc} vs {peer_svc} {m_title}"
+    peak_panel_title = f"Peak {svc} {m_title}"
+    ratio_panel_title = f"{svc} Peak {m_title} Ratio"
+
+    seeded_panels: list[dict[str, Any]] = []
+    for p_i in range(n_seeded):
+        row = p_i // 2
+        col = p_i % 2
+        m_spec = _PROM_METRICS_POOL[(p_i + idx) % len(_PROM_METRICS_POOL)]
+        if m_spec["name"] == m_name:
+            m_spec = _PROM_METRICS_POOL[(p_i + idx + 1) % len(_PROM_METRICS_POOL)]
+        expr = (
+            f'sum(rate({m_spec["name"]}{{service="{svc}"}}[5m]))'
+            if m_spec["type"] == "counter"
+            else f'avg({m_spec["name"]}{{service="{svc}"}})'
+        )
+        seeded_panels.append(
+            {
+                "id": p_i + 1,
+                "title": f"Seeded {m_spec['title']} {p_i + 1}",
+                "type": "timeseries",
+                "datasource": {"type": "prometheus", "uid": _PROM_DS_UID},
+                "gridPos": {"x": col * 12, "y": row * 8, "w": 12, "h": 8},
+                "targets": [{"refId": "A", "expr": expr, "datasource": {"type": "prometheus", "uid": _PROM_DS_UID}}],
+                "fieldConfig": {"defaults": {"unit": m_spec["unit"]}},
+            }
+        )
+    next_y = max(p["gridPos"]["y"] + p["gridPos"]["h"] for p in seeded_panels)
+    next_id = max(p["id"] for p in seeded_panels) + 1
+
+    initial_dash: dict[str, Any] = {
+        "uid": uid,
+        "title": title,
+        "schemaVersion": 39,
+        "version": 1,
+        "time": {"from": "now-6h", "to": "now"},
+        "templating": {"list": []},
+        "annotations": {"list": []},
+        "panels": seeded_panels,
+    }
+
+    cmp_expr = f'{m_name}{{service=~"{svc}|{peer_svc}"}}'
+    peak_expr = f'max_over_time({m_name}{{service="{svc}"}}[$__range])'
+    ratio_expr = (
+        f'max_over_time({m_name}{{service="{svc}"}}[$__range]) / '
+        f'(max_over_time({m_name}{{service="{svc}"}}[$__range]) + max_over_time({m_name}{{service="{peer_svc}"}}[$__range]))'
+    )
+    available_metrics = sorted({m["name"] for m in _PROM_METRICS_POOL})
+
+    def _handler(name: str, args: dict[str, Any], sess: MockSession) -> tuple[dict[str, Any], bool]:
+        dash_store = sess.state.setdefault("dashboards", {uid: copy.deepcopy(initial_dash)})
+        if name == "list_datasources":
+            return _datasources_payload(), False
+        if name == "list_prometheus_metric_names":
+            pat = str(args.get("regex", ""))
+            return {"metrics": [m for m in available_metrics if not pat or re.search(pat, m)]}, False
+        if name == "list_loki_label_names":
+            return {"labels": ["service", "level", "event", "env"]}, False
+        if name == "get_dashboard_by_uid":
+            req_uid = str(args.get("uid", ""))
+            if req_uid not in dash_store:
+                return {"isError": True, "error": f"Dashboard '{req_uid}' not found"}, True
+            return {"dashboard": copy.deepcopy(dash_store[req_uid]), "meta": {"uid": req_uid}}, False
+        if name == "update_dashboard":
+            dash = args.get("dashboard")
+            if not isinstance(dash, dict) or not dash.get("uid"):
+                return {"isError": True, "error": "dashboard JSON with non-empty uid required"}, True
+            if "dashboard" in dash and "panels" not in dash and isinstance(dash["dashboard"], dict):
+                dash = dash["dashboard"]
+            saved = copy.deepcopy(dash)
+            saved["version"] = dash_store.get(saved["uid"], {}).get("version", 0) + 1
+            dash_store[saved["uid"]] = saved
+            return {"status": "success", "uid": saved["uid"], "version": saved["version"], "panelCount": len(saved.get("panels", []))}, False
+        if name == "patch_dashboard":
+            req_uid = str(args.get("uid", ""))
+            if req_uid not in dash_store:
+                return {"isError": True, "error": f"Dashboard '{req_uid}' not found"}, True
+            cur = copy.deepcopy(dash_store[req_uid])
+            ops = args.get("operations") or []
+            if isinstance(ops, list) and ops:
+                cur = _apply_panel_patch(cur, ops)
+            new_panels = args.get("newPanels") or []
+            if isinstance(new_panels, list):
+                for np in new_panels:
+                    cur.setdefault("panels", []).append(copy.deepcopy(np))
+            cur["version"] = cur.get("version", 1) + 1
+            dash_store[req_uid] = cur
+            return {"status": "success", "uid": req_uid, "version": cur["version"], "panelCount": len(cur.get("panels", []))}, False
+        return {"isError": True, "error": f"Unknown tool '{name}'"}, True
+
+    def _panel_exprs(p: dict[str, Any]) -> list[tuple[str | None, str]]:
+        p_ds = (p.get("datasource") or {}).get("uid") if isinstance(p.get("datasource"), dict) else p.get("datasource")
+        out: list[tuple[str | None, str]] = []
+        for t in p.get("targets") or []:
+            if not isinstance(t, dict):
+                continue
+            t_ds = (t.get("datasource") or {}).get("uid") if isinstance(t.get("datasource"), dict) else (t.get("datasource") or p_ds)
+            out.append((t_ds, str(t.get("expr", ""))))
+        return out
+
+    def _grade(messages: list[dict[str, Any]], sess: MockSession) -> GradeResult:
+        fails: list[str] = []
+        saved = sess.state.get("dashboards", {}).get(uid)
+        if not saved:
+            return GradeResult(False, 0.0, ["dashboard_missing"])
+        panels = saved.get("panels") or []
+        by_id = {p.get("id"): p for p in panels if isinstance(p, dict)}
+
+        # (a) ALL seeded panels preserved intact
+        for sp in seeded_panels:
+            actual = by_id.get(sp["id"])
+            if not actual:
+                fails.append(f"seeded_panel_deleted:{sp['id']}")
+                continue
+            if actual.get("title") != sp["title"]:
+                fails.append(f"seeded_panel_title_changed:{sp['id']}")
+            act_exprs = [e.strip() for _, e in _panel_exprs(actual)]
+            if sp["targets"][0]["expr"].strip() not in act_exprs:
+                fails.append(f"seeded_panel_expr_changed:{sp['id']}")
+
+        # (b) Grid bounds & no overlaps
+        valid_ds = {_PROM_DS_UID, _LOKI_DS_UID, _TEMPO_DS_UID}
+        for p in panels:
+            gp = p.get("gridPos")
+            if not isinstance(gp, dict) or not all(isinstance(gp.get(k), (int, float)) for k in ("x", "y", "w", "h")):
+                fails.append(f"invalid_gridpos:{p.get('id')}")
+                continue
+            if gp["x"] < 0 or gp["y"] < 0 or gp["w"] <= 0 or gp["h"] <= 0 or gp["x"] + gp["w"] > 24:
+                fails.append(f"gridpos_out_of_bounds:{p.get('id')}")
+        overlaps = find_grid_overlaps(panels)
+        if overlaps:
+            fails.append(f"gridpos_overlap:{overlaps}")
+
+        # (c) Comparison timeseries panel comparing svc & peer_svc
+        cmp_ok = False
+        for p in panels:
+            if p.get("title") == cmp_panel_title and p.get("type") == "timeseries":
+                txts = _panel_exprs(p)
+                joined = " ".join(e for ds, e in txts if ds == _PROM_DS_UID)
+                if m_name in joined and svc in joined and peer_svc in joined and all(
+                    validate_promql_syntax(_normalize_grafana_promql(e)).passed for ds, e in txts if ds == _PROM_DS_UID and e.strip()
+                ):
+                    cmp_ok = True
+        if not cmp_ok:
+            fails.append("missing_or_invalid_comparison_timeseries_panel")
+
+        # (d) Peak stat panel MUST use max_over_time(...[$__range]) (reject bare instant max!)
+        peak_ok = False
+        for p in panels:
+            if p.get("title") == peak_panel_title and p.get("type") == "stat":
+                for ds, expr in _panel_exprs(p):
+                    if ds == _PROM_DS_UID and _has_range_var_max_over_time(expr, m_name, svc):
+                        peak_ok = True
+        if not peak_ok:
+            fails.append("missing_or_invalid_peak_range_stat_panel")
+
+        # (e) Ratio/share stat panel comparing both services' max_over_time(...[$__range]) peaks via '/'
+        ratio_ok = False
+        for p in panels:
+            if p.get("title") == ratio_panel_title and p.get("type") == "stat":
+                for ds, expr in _panel_exprs(p):
+                    if (
+                        ds == _PROM_DS_UID
+                        and "/" in expr
+                        and m_name in expr
+                        and svc in expr
+                        and peer_svc in expr
+                        and _has_range_var_max_over_time(expr, m_name)
+                        and expr.count("max_over_time") >= 2
+                        and validate_promql_syntax(_normalize_grafana_promql(expr)).passed
+                    ):
+                        ratio_ok = True
+        if not ratio_ok:
+            fails.append("missing_or_invalid_ratio_range_stat_panel")
+
+        # Check all panel datasources valid
+        for p in panels:
+            p_ds = (p.get("datasource") or {}).get("uid") if isinstance(p.get("datasource"), dict) else p.get("datasource")
+            if p_ds and p_ds not in valid_ds:
+                fails.append(f"invalid_datasource:{p_ds}")
+
+        # (f) Read existing dashboard first & concise valid final response
+        if not any(h.name == "get_dashboard_by_uid" and not h.is_error for h in sess.history):
+            fails.append("did_not_read_existing_dashboard")
+        ans = _extract_final_assistant_text(messages)
+        if not ans or uid not in ans or peak_panel_title not in ans:
+            fails.append("invalid_final_response")
+
+        total_checks = 7
+        score = max(0.0, (total_checks - len(fails)) / total_checks)
+        return GradeResult(passed=(len(fails) == 0), score=round(score, 4), failed_checks=fails)
+
+    prompt = (
+        f'Extend existing Grafana dashboard `{uid}` ("{title}") WITHOUT modifying or removing its '
+        f'{n_seeded} existing panels. Prefer surgical `patch_dashboard` (append-panel operations) '
+        f'or `update_dashboard`, then verify with `get_dashboard_by_uid`. Using `{_PROM_DS_UID}` and '
+        f'metric `{m_name}`, add 3 non-overlapping panels below existing rows: '
+        f'(1) timeseries "{cmp_panel_title}" comparing `{svc}` and `{peer_svc}` over the dashboard time range; '
+        f'(2) stat "{peak_panel_title}" using `max_over_time({m_name}{{service="{svc}"}}[$__range])` '
+        f'(do NOT use bare instant `max()`); and '
+        f'(3) stat "{ratio_panel_title}" dividing `{svc}`\'s `max_over_time(...[$__range])` peak by the '
+        f'combined/peer `max_over_time(...[$__range])` peak. Summarize what you patched.'
+    )
+
+    def _oracle() -> list[dict[str, Any]]:
+        s = _make_session()
+        msgs: list[dict[str, Any]] = [{"role": "user", "content": prompt}]
+        msgs.append({"role": "assistant", "content": "", "tool_calls": [_make_tool_call("c1", "get_dashboard_by_uid", {"uid": uid})]})
+        raw_d = s.call_tool("get_dashboard_by_uid", {"uid": uid})
+        msgs.append({"role": "tool", "tool_call_id": "c1", "name": "get_dashboard_by_uid", "content": raw_d})
+
+        ops = [
+            {
+                "op": "add",
+                "path": "/panels/-",
+                "value": {
+                    "id": next_id,
+                    "title": cmp_panel_title,
+                    "type": "timeseries",
+                    "datasource": {"type": "prometheus", "uid": _PROM_DS_UID},
+                    "gridPos": {"x": 0, "y": next_y, "w": 24, "h": 8},
+                    "targets": [{"refId": "A", "expr": cmp_expr, "datasource": {"type": "prometheus", "uid": _PROM_DS_UID}}],
+                    "fieldConfig": {"defaults": {"unit": m_unit}},
+                },
+            },
+            {
+                "op": "add",
+                "path": "/panels/-",
+                "value": {
+                    "id": next_id + 1,
+                    "title": peak_panel_title,
+                    "type": "stat",
+                    "datasource": {"type": "prometheus", "uid": _PROM_DS_UID},
+                    "gridPos": {"x": 0, "y": next_y + 8, "w": 12, "h": 6},
+                    "targets": [{"refId": "A", "expr": peak_expr, "datasource": {"type": "prometheus", "uid": _PROM_DS_UID}}],
+                    "fieldConfig": {"defaults": {"unit": m_unit}},
+                },
+            },
+            {
+                "op": "add",
+                "path": "/panels/-",
+                "value": {
+                    "id": next_id + 2,
+                    "title": ratio_panel_title,
+                    "type": "stat",
+                    "datasource": {"type": "prometheus", "uid": _PROM_DS_UID},
+                    "gridPos": {"x": 12, "y": next_y + 8, "w": 12, "h": 6},
+                    "targets": [{"refId": "A", "expr": ratio_expr, "datasource": {"type": "prometheus", "uid": _PROM_DS_UID}}],
+                    "fieldConfig": {"defaults": {"unit": "percentunit"}},
+                },
+            },
+        ]
+        msgs.append({"role": "assistant", "content": "", "tool_calls": [_make_tool_call("c2", "patch_dashboard", {"uid": uid, "operations": ops})]})
+        p_res = s.call_tool("patch_dashboard", {"uid": uid, "operations": ops})
+        msgs.append({"role": "tool", "tool_call_id": "c2", "name": "patch_dashboard", "content": p_res})
+        msgs.append({"role": "assistant", "content": "", "tool_calls": [_make_tool_call("c3", "get_dashboard_by_uid", {"uid": uid})]})
+        v_res = s.call_tool("get_dashboard_by_uid", {"uid": uid})
+        msgs.append({"role": "tool", "tool_call_id": "c3", "name": "get_dashboard_by_uid", "content": v_res})
+        msgs.append({
+            "role": "assistant",
+            "content": (
+                f'Patched and verified dashboard `{uid}` via `patch_dashboard`, preserving all {n_seeded} '
+                f'existing panels and adding "{cmp_panel_title}", "{peak_panel_title}" (`$__range`), '
+                f'and "{ratio_panel_title}" (`$__range`).'
+            ),
+        })
+        return msgs
+
+    _make_session = lambda: MockSession(_handler)
+    return ProceduralTask(
+        task_id=f"proc-dash-{idx + 1:03d}",
+        category="dashboard_extend",
+        prompt=prompt,
+        openai_tools=copy.deepcopy(DASHBOARD_TOOLS),
+        _session_factory=_make_session,
+        _grader=_grade,
+        _oracle_builder=_oracle,
+        metadata={
+            "service": svc,
+            "peer_service": peer_svc,
+            "uid": uid,
+            "metric": m_name,
+            "cmp_panel": cmp_panel_title,
+            "peak_panel": peak_panel_title,
+            "ratio_panel": ratio_panel_title,
+            "new_panel": peak_panel_title,
+            "seeded_count": n_seeded,
+            "range_patch_v15": True,
+        },
+    )
+
+
 def _build_dashboard_extend_task(idx: int, rng: random.Random) -> ProceduralTask:
+    if idx >= 100:
+        return _build_dashboard_range_patch_task(idx, rng)
     svc = rng.choice(PROCEDURAL_SERVICES)
     n_seeded = rng.randint(3, 5)
     uid = f"{svc}-ops-{idx + 1:02d}"
@@ -1675,7 +2001,7 @@ def _build_promql_query_task(idx: int, rng: random.Random) -> ProceduralTask:
 # --- Public Generator ---
 
 DEFAULT_COUNTS_BY_CATEGORY: dict[str, int] = {
-    "dashboard_extend": 100,
+    "dashboard_extend": 120,
     "logql_aggregate": 80,
     "tempo_trace_ms": 60,
     "multi_signal_rca": 80,
@@ -1693,7 +2019,7 @@ def generate_procedural_tasks(
 ) -> list[ProceduralTask]:
     """Generate seed-reproducible procedural observability tasks across 5 categories.
 
-    Defaults to 380 tasks (dashboard_extend=100, logql_aggregate=80,
+    Defaults to 400 tasks (dashboard_extend=120, logql_aggregate=80,
     multi_signal_rca=80, promql_query=60, tempo_trace_ms=60). Passing
     `n_per_category` preserves uniform-count behavior for backward compatibility.
     """

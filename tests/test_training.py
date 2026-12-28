@@ -787,6 +787,82 @@ def test_wave14_weighted_interleaving_and_dashboard_turn_budget() -> None:
         parse_category_weights("dashboard_extend=0")
 
 
+def test_wave15_max_seq_probe_and_dashboard_train_priority() -> None:
+    from neutrino_o11y.training.rft_dpo import build_rft_dpo_datasets
+
+    # 1. Dashboard pairs stay 100% in train when count < 6 (prioritize_train_categories)
+    tools = [{"type": "function", "function": {"name": "patch_dashboard", "parameters": {}}}]
+    base = [{"role": "system", "content": "sys"}, {"role": "user", "content": "Add peak panel."}]
+    ok_msg = {"role": "assistant", "content": "Patched with max_over_time(x[$__range])."}
+    bad_msg = {"role": "assistant", "content": "Used bare max(x)."}
+    recs = [
+        {
+            "task_id": f"d-{i}",
+            "category": "dashboard_extend",
+            "tools": tools,
+            "oracle_messages": base + [ok_msg],
+            "rollouts": [
+                {"temperature": 0.2, "messages": base + [ok_msg], "passed": True, "score": 1.0, "failed_checks": []},
+                {"temperature": 0.7, "messages": base + [bad_msg], "passed": False, "score": 0.3, "failed_checks": ["missing_range"]},
+            ],
+        }
+        for i in range(5)
+    ] + [
+        {
+            "task_id": f"l-{i}",
+            "category": "logql_aggregate",
+            "tools": tools,
+            "oracle_messages": base + [ok_msg],
+            "rollouts": [
+                {"temperature": 0.2, "messages": base + [ok_msg], "passed": True, "score": 1.0, "failed_checks": []},
+                {"temperature": 0.7, "messages": base + [bad_msg], "passed": False, "score": 0.2, "failed_checks": ["trunc"]},
+            ],
+        }
+        for i in range(5)
+    ]
+    train_p, val_p, _, stats = build_rft_dpo_datasets(recs, replay_records=[], val_fraction=0.2, seed=42)
+    assert stats["dpo_train_by_category"]["dashboard_extend"] == 5
+    assert stats["dpo_valid_by_category"].get("dashboard_extend", 0) == 0
+    assert stats["dpo_valid_by_category"]["logql_aggregate"] == 1
+    assert len(train_p) == 9 and len(val_p) == 1
+
+    # 2. Verify probe_max_seq_for_layers + log_surviving_pair_counts on synthetic Inkling-2
+    pytest.importorskip("mlx_vlm")
+    import mlx.core as mx
+    from neutrino_o11y.training.inkling2_lora import (
+        ALL_FADAPT_MODULES,
+        _build_synthetic_model,
+        attach_fadapt_lora,
+        log_surviving_pair_counts,
+        probe_max_seq_for_layers,
+    )
+
+    work_dtype = mx.float32 if mx.default_device() == mx.cpu else mx.bfloat16
+    lm = _build_synthetic_model(dtype=work_dtype)
+    attach_fadapt_lora(lm, target_modules=ALL_FADAPT_MODULES, rank=4, alpha=8.0, lora_dtype=work_dtype, seed=5)
+    for layer in lm.model.layers:
+        layer.self_attn.rel_proj = (mx.random.normal(layer.self_attn.rel_proj.shape) * 0.05).astype(work_dtype)
+    mx.eval(lm.parameters())
+
+    chosen_seq, res = probe_max_seq_for_layers(
+        lm,
+        train_layers=(4, 5),
+        candidate_seqs=(48, 32),
+        max_mem_gb=100.0,
+        completion_tokens=16,
+        use_checkpoint=False,
+    )
+    assert chosen_seq == 48
+    assert res[0]["within_budget"] is True
+    counts = log_surviving_pair_counts(
+        [{"task_category": "dashboard_extend"}, {"task_category": "dashboard_extend"}, {"task_category": "logql_aggregate"}],
+        kept_indices=[0, 2],
+        label="test",
+    )
+    assert counts == {"dashboard_extend": 1, "logql_aggregate": 1}
+
+
+
 
 
 

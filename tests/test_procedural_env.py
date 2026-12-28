@@ -1,4 +1,4 @@
-"""Unit tests for ProceduralO11yEnv (380 deterministic uncontaminated 5-pillar tasks)."""
+"""Unit tests for ProceduralO11yEnv (400 deterministic uncontaminated 5-pillar tasks)."""
 
 from __future__ import annotations
 
@@ -27,15 +27,15 @@ def _replay_oracle(task):
     return oracle, session
 
 
-def test_generates_380_deterministic_uncontaminated_tasks():
+def test_generates_400_deterministic_uncontaminated_tasks():
     tasks_a = generate_procedural_tasks(seed=2026)
     tasks_b = generate_procedural_tasks(seed=2026)
 
-    assert len(tasks_a) == 380
+    assert len(tasks_a) == 400
     counts = Counter(t.category for t in tasks_a)
     assert set(counts.keys()) == set(ALL_PROCEDURAL_CATEGORIES)
     assert dict(counts) == DEFAULT_COUNTS_BY_CATEGORY
-    assert counts["dashboard_extend"] == 100
+    assert counts["dashboard_extend"] == 120
     assert counts["logql_aggregate"] == 80
     assert counts["multi_signal_rca"] == 80
     assert counts["promql_query"] == 60
@@ -52,23 +52,98 @@ def test_generates_380_deterministic_uncontaminated_tasks():
     custom = generate_procedural_tasks(seed=2026, counts_by_category={"dashboard_extend": 3, "promql_query": 2})
     assert len(custom) == 5
 
-    # Explicit anti-contamination check across all 380 tasks
+    # Explicit anti-contamination check across all 400 tasks
     local_terms, o11y_phrases = _get_blocklist()
     assert len(local_terms) >= 10
     for t in tasks_a:
         assert_task_uncontaminated(t, local_terms, o11y_phrases)
 
 
-def test_oracle_scores_100_percent_all_380_tasks():
+def test_oracle_scores_100_percent_all_400_tasks():
     tasks = generate_procedural_tasks(seed=2026)
-    assert len(tasks) == 380
+    assert len(tasks) == 400
     failures = []
     for task in tasks:
         msgs, sess = _replay_oracle(task)
         res = task.grade(msgs, sess)
         if not res.passed or res.score != 1.0:
             failures.append((task.task_id, task.category, res.score, res.failed_checks))
-    assert not failures, f"Oracle failed {len(failures)}/380 tasks: {failures[:10]}"
+    assert not failures, f"Oracle failed {len(failures)}/400 tasks: {failures[:10]}"
+
+
+def test_dashboard_range_patch_v15_and_bare_max_fails():
+    all_dash = generate_procedural_tasks(seed=2026, counts_by_category={"dashboard_extend": 120})
+    r_task = all_dash[100]
+    assert r_task.task_id == "proc-dash-101"
+    assert r_task.metadata.get("range_patch_v15") is True
+    uid = r_task.metadata["uid"]
+    svc = r_task.metadata["service"]
+    peer = r_task.metadata["peer_service"]
+    metric = r_task.metadata["metric"]
+
+    # Oracle uses concise surgical patch_dashboard + get_dashboard_by_uid verify
+    oracle = r_task.oracle_trajectory()
+    call_seq = [
+        tc["function"]["name"]
+        for m in oracle
+        if m.get("role") == "assistant"
+        for tc in (m.get("tool_calls") or [])
+    ]
+    assert call_seq == ["get_dashboard_by_uid", "patch_dashboard", "get_dashboard_by_uid"]
+    # Verify oracle patch_dashboard call is concise (< 1.8k approx tokens)
+    patch_call = next(
+        tc for m in oracle if m.get("role") == "assistant" for tc in (m.get("tool_calls") or []) if tc["function"]["name"] == "patch_dashboard"
+    )
+    assert len(patch_call["function"]["arguments"]) // 4 < 1800
+
+    # Adversarial: bare instant max(<metric>) (missing [$__range]) MUST fail!
+    sess_bad = r_task.reset()
+    dash0 = json.loads(sess_bad.call_tool("get_dashboard_by_uid", {"uid": uid}))["dashboard"]
+    next_y = max(p["gridPos"]["y"] + p["gridPos"]["h"] for p in dash0["panels"])
+    next_id = max(p["id"] for p in dash0["panels"]) + 1
+    bad_ops = [
+        {"op": "add", "path": "/panels/-", "value": {
+            "id": next_id, "title": r_task.metadata["cmp_panel"], "type": "timeseries",
+            "datasource": {"type": "prometheus", "uid": "prom-telemetry"},
+            "gridPos": {"x": 0, "y": next_y, "w": 24, "h": 8},
+            "targets": [{"refId": "A", "expr": f'{metric}{{service=~"{svc}|{peer}"}}'}],
+        }},
+        {"op": "add", "path": "/panels/-", "value": {
+            "id": next_id + 1, "title": r_task.metadata["peak_panel"], "type": "stat",
+            "datasource": {"type": "prometheus", "uid": "prom-telemetry"},
+            "gridPos": {"x": 0, "y": next_y + 8, "w": 12, "h": 6},
+            "targets": [{"refId": "A", "expr": f'max({metric}{{service="{svc}"}})'}],
+        }},
+        {"op": "add", "path": "/panels/-", "value": {
+            "id": next_id + 2, "title": r_task.metadata["ratio_panel"], "type": "stat",
+            "datasource": {"type": "prometheus", "uid": "prom-telemetry"},
+            "gridPos": {"x": 12, "y": next_y + 8, "w": 12, "h": 6},
+            "targets": [{"refId": "A", "expr": f'max({metric}{{service="{svc}"}}) / max({metric}{{service="{peer}"}})'}],
+        }},
+    ]
+    sess_bad.call_tool("patch_dashboard", {"uid": uid, "operations": bad_ops})
+    res_bad = r_task.grade(
+        [{"role": "user", "content": r_task.prompt}, {"role": "assistant", "content": f"Patched {uid} {r_task.metadata['peak_panel']}"}],
+        sess_bad,
+    )
+    assert not res_bad.passed
+    assert "missing_or_invalid_peak_range_stat_panel" in res_bad.failed_checks
+    assert "missing_or_invalid_ratio_range_stat_panel" in res_bad.failed_checks
+
+    # Both [${__range}] and [$__range] forms are accepted via full update_dashboard too
+    sess_ok = r_task.reset()
+    dash1 = json.loads(sess_ok.call_tool("get_dashboard_by_uid", {"uid": uid}))["dashboard"]
+    dash1["panels"].extend([
+        {"id": next_id, "title": r_task.metadata["cmp_panel"], "type": "timeseries", "datasource": {"type": "prometheus", "uid": "prom-telemetry"}, "gridPos": {"x": 0, "y": next_y, "w": 24, "h": 8}, "targets": [{"refId": "A", "expr": f'{metric}{{service=~"{svc}|{peer}"}}'}]},
+        {"id": next_id + 1, "title": r_task.metadata["peak_panel"], "type": "stat", "datasource": {"type": "prometheus", "uid": "prom-telemetry"}, "gridPos": {"x": 0, "y": next_y + 8, "w": 12, "h": 6}, "targets": [{"refId": "A", "expr": f'max_over_time({metric}{{service="{svc}"}}[${{__range}}])'}]},
+        {"id": next_id + 2, "title": r_task.metadata["ratio_panel"], "type": "stat", "datasource": {"type": "prometheus", "uid": "prom-telemetry"}, "gridPos": {"x": 12, "y": next_y + 8, "w": 12, "h": 6}, "targets": [{"refId": "A", "expr": f'max_over_time({metric}{{service="{svc}"}}[${{__range}}]) / max_over_time({metric}{{service="{peer}"}}[${{__range}}])'}]},
+    ])
+    sess_ok.call_tool("update_dashboard", {"dashboard": dash1})
+    res_ok = r_task.grade(
+        [{"role": "user", "content": r_task.prompt}, {"role": "assistant", "content": f"Updated {uid} {r_task.metadata['peak_panel']}"}],
+        sess_ok,
+    )
+    assert res_ok.passed, res_ok.failed_checks
 
 
 def test_dashboard_extend_adversarial_clobber_annotation_and_patch():

@@ -437,6 +437,7 @@ def build_rft_dpo_datasets(
     replay_records: list[dict[str, Any]] | None = None,
     max_pairs_per_task: int = 2,
     max_oracle_fraction: float = 0.35,
+    prioritize_train_categories: tuple[str, ...] = ("dashboard_extend",),
     val_fraction: float = 0.12,
     seed: int = 42,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
@@ -616,15 +617,23 @@ def build_rft_dpo_datasets(
     oracle_pairs = len(oracle_pool)
     oracle_fraction = oracle_pairs / len(dpo_pairs) if dpo_pairs else 0.0
 
-    # Shuffle & split DPO pairs deterministically with category balance
+    # Shuffle & split DPO pairs deterministically with category balance;
+    # keep prioritized categories (e.g. dashboard_extend) in train when count < 6 (hold out at most 1 when >= 6).
+    prio_set = set(prioritize_train_categories)
     by_cat: dict[str, list[dict[str, Any]]] = {}
     for p in dpo_pairs:
         by_cat.setdefault(p["task_category"], []).append(p)
     train_pairs: list[dict[str, Any]] = []
     valid_pairs: list[dict[str, Any]] = []
-    for cat_items in by_cat.values():
+    for cat_name, cat_items in by_cat.items():
         rng.shuffle(cat_items)
-        if len(cat_items) >= 4 and val_fraction > 0:
+        if cat_name in prio_set:
+            if len(cat_items) >= 6 and val_fraction > 0:
+                valid_pairs.append(cat_items[0])
+                train_pairs.extend(cat_items[1:])
+            else:
+                train_pairs.extend(cat_items)
+        elif len(cat_items) >= 4 and val_fraction > 0:
             n_val = max(1, round(len(cat_items) * val_fraction))
             valid_pairs.extend(cat_items[:n_val])
             train_pairs.extend(cat_items[n_val:])
@@ -632,6 +641,15 @@ def build_rft_dpo_datasets(
             train_pairs.extend(cat_items)
     rng.shuffle(train_pairs)
     rng.shuffle(valid_pairs)
+
+    dpo_train_by_cat: dict[str, int] = {}
+    for p in train_pairs:
+        c = str(p["task_category"])
+        dpo_train_by_cat[c] = dpo_train_by_cat.get(c, 0) + 1
+    dpo_valid_by_cat: dict[str, int] = {}
+    for p in valid_pairs:
+        c = str(p["task_category"])
+        dpo_valid_by_cat[c] = dpo_valid_by_cat.get(c, 0) + 1
 
     replay = list(replay_records or [])
     rft_sft = list(sft_primary) + replay
@@ -657,6 +675,8 @@ def build_rft_dpo_datasets(
         "dpo_pairs_total": len(dpo_pairs),
         "dpo_train_pairs": len(train_pairs),
         "dpo_valid_pairs": len(valid_pairs),
+        "dpo_train_by_category": dict(sorted(dpo_train_by_cat.items())),
+        "dpo_valid_by_category": dict(sorted(dpo_valid_by_cat.items())),
         "dpo_on_policy_pairs": on_policy_pairs,
         "dpo_oracle_pairs": oracle_pairs,
         "dpo_oracle_pairs_raw": oracle_raw_count,

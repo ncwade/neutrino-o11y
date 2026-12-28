@@ -22,6 +22,404 @@
   },
   "systems": [
     {
+      "key": "v9_rft_dpo_s025_gw15a_rag_k3",
+      "label": "Neutrino-2 + v9-rft-dpo s=0.25 + GW15A",
+      "adapter_mb": 49.98,
+      "job_dir": "data/o11y-bench/jobs/neutrino2-v9-rft-dpo-s025-gw15a-rag-k3",
+      "judge_report": "reports/w15b_o11y_v9_rft_dpo_s025_gw15a_rag_k3_judge.json",
+      "k": 3,
+      "total_tasks": 18,
+      "total_trials": 54,
+      "judge_error_trials": 3,
+      "passed_trials": 28,
+      "non_error_trials": 51,
+      "pass_at_1": 0.549,
+      "pass_pow_3": 0.3333,
+      "pass_pow_3_tasks": 6,
+      "pass_at_3": 0.6667,
+      "pass_at_3_tasks": 12,
+      "mean_reward": 0.7979,
+      "harbor_official_reward": 0.07,
+      "deterministic_checks_only_pass_rate": 0.7963,
+      "reliability": {
+        "consistent_3_of_3": 6,
+        "flaky_1_or_2_of_3": 6,
+        "never_0_of_3": 6
+      },
+      "infra": {
+        "total_runtime_s": 6975,
+        "avg_trial_wall_s": 129.2,
+        "speedup_vs_baseline": 2.8,
+        "requests_ok": "603/603",
+        "requests_cached": "603/603",
+        "pos0_total": 3,
+        "intra_task_kv_resets": 1,
+        "proxy_5xx": 0,
+        "harbor_exceptions": 0,
+        "harbor_exception_details": [],
+        "median_tok_s": 35.9
+      },
+      "per_category": {
+        "dashboarding": {
+          "tasks": 3,
+          "trials": 9,
+          "passed_trials": 1,
+          "pass_at_1": 0.1111,
+          "pass_pow_3": 0.0,
+          "pass_pow_3_tasks": 0,
+          "pass_at_3": 0.3333,
+          "pass_at_3_tasks": 1,
+          "mean_reward": 0.5758
+        },
+        "grafana_api": {
+          "tasks": 3,
+          "trials": 9,
+          "passed_trials": 9,
+          "pass_at_1": 1.0,
+          "pass_pow_3": 1.0,
+          "pass_pow_3_tasks": 3,
+          "pass_at_3": 1.0,
+          "pass_at_3_tasks": 3,
+          "mean_reward": 1.0
+        },
+        "investigation": {
+          "tasks": 3,
+          "trials": 9,
+          "passed_trials": 5,
+          "pass_at_1": 0.5556,
+          "pass_pow_3": 0.3333,
+          "pass_pow_3_tasks": 1,
+          "pass_at_3": 0.6667,
+          "pass_at_3_tasks": 2,
+          "mean_reward": 0.7716
+        },
+        "loki_query": {
+          "tasks": 3,
+          "trials": 9,
+          "passed_trials": 7,
+          "pass_at_1": 0.7778,
+          "pass_pow_3": 0.3333,
+          "pass_pow_3_tasks": 1,
+          "pass_at_3": 1.0,
+          "pass_at_3_tasks": 3,
+          "mean_reward": 0.8659
+        },
+        "prometheus_query": {
+          "tasks": 3,
+          "trials": 9,
+          "passed_trials": 1,
+          "pass_at_1": 0.1111,
+          "pass_pow_3": 0.0,
+          "pass_pow_3_tasks": 0,
+          "pass_at_3": 0.3333,
+          "pass_at_3_tasks": 1,
+          "mean_reward": 0.6706
+        },
+        "tempo_query": {
+          "tasks": 3,
+          "trials": 9,
+          "passed_trials": 5,
+          "pass_at_1": 0.5556,
+          "pass_pow_3": 0.3333,
+          "pass_pow_3_tasks": 1,
+          "pass_at_3": 0.6667,
+          "pass_at_3_tasks": 2,
+          "mean_reward": 0.8472
+        }
+      },
+      "per_task": {
+        "audit-service-overview-datasources": {
+          "category": "grafana_api",
+          "passed": 3,
+          "errors": 0,
+          "statuses": [
+            "passed",
+            "passed",
+            "passed"
+          ],
+          "scores": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_score": 1.0
+        },
+        "audit-service-overview-variable": {
+          "category": "grafana_api",
+          "passed": 3,
+          "errors": 0,
+          "statuses": [
+            "passed",
+            "passed",
+            "passed"
+          ],
+          "scores": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_score": 1.0
+        },
+        "cache-incident-blast-radius": {
+          "category": "investigation",
+          "passed": 3,
+          "errors": 0,
+          "statuses": [
+            "passed",
+            "passed",
+            "passed"
+          ],
+          "scores": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_score": 1.0
+        },
+        "cache-refresh-lag-handoff": {
+          "category": "investigation",
+          "passed": 2,
+          "errors": 0,
+          "statuses": [
+            "passed",
+            "failed",
+            "passed"
+          ],
+          "scores": [
+            1.0,
+            0.65,
+            1.0
+          ],
+          "mean_score": 0.8833
+        },
+        "cache-rollout-trigger-check": {
+          "category": "investigation",
+          "passed": 0,
+          "errors": 0,
+          "statuses": [
+            "failed",
+            "failed",
+            "failed"
+          ],
+          "scores": [
+            0.6471,
+            0.6471,
+            0.0
+          ],
+          "mean_score": 0.4314
+        },
+        "check-service-health": {
+          "category": "prometheus_query",
+          "passed": 1,
+          "errors": 2,
+          "statuses": [
+            "error",
+            "passed",
+            "error"
+          ],
+          "scores": [
+            0.4211,
+            1.0,
+            0.6316
+          ],
+          "mean_score": 0.6842
+        },
+        "dashboard-add-cache-lag-panels": {
+          "category": "dashboarding",
+          "passed": 0,
+          "errors": 0,
+          "statuses": [
+            "failed",
+            "failed",
+            "failed"
+          ],
+          "scores": [
+            0.0,
+            0.6957,
+            0.6957
+          ],
+          "mean_score": 0.4638
+        },
+        "dashboard-add-deployment-annotation": {
+          "category": "dashboarding",
+          "passed": 1,
+          "errors": 0,
+          "statuses": [
+            "failed",
+            "failed",
+            "passed"
+          ],
+          "scores": [
+            0.0,
+            0.3913,
+            1.0
+          ],
+          "mean_score": 0.4638
+        },
+        "dashboard-add-retry-backlog-panels": {
+          "category": "dashboarding",
+          "passed": 0,
+          "errors": 0,
+          "statuses": [
+            "failed",
+            "failed",
+            "failed"
+          ],
+          "scores": [
+            0.8,
+            0.8,
+            0.8
+          ],
+          "mean_score": 0.8
+        },
+        "find-slow-requests": {
+          "category": "loki_query",
+          "passed": 2,
+          "errors": 0,
+          "statuses": [
+            "passed",
+            "passed",
+            "failed"
+          ],
+          "scores": [
+            1.0,
+            1.0,
+            0.2667
+          ],
+          "mean_score": 0.7556
+        },
+        "find-slow-traces": {
+          "category": "tempo_query",
+          "passed": 0,
+          "errors": 0,
+          "statuses": [
+            "failed",
+            "failed",
+            "failed"
+          ],
+          "scores": [
+            0.7692,
+            0.6154,
+            0.6154
+          ],
+          "mean_score": 0.6667
+        },
+        "get-datasource-details": {
+          "category": "grafana_api",
+          "passed": 3,
+          "errors": 0,
+          "statuses": [
+            "passed",
+            "passed",
+            "passed"
+          ],
+          "scores": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_score": 1.0
+        },
+        "list-services-traces": {
+          "category": "tempo_query",
+          "passed": 3,
+          "errors": 0,
+          "statuses": [
+            "passed",
+            "passed",
+            "passed"
+          ],
+          "scores": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_score": 1.0
+        },
+        "logql-cache-refresh-peak-lag": {
+          "category": "loki_query",
+          "passed": 3,
+          "errors": 0,
+          "statuses": [
+            "passed",
+            "passed",
+            "passed"
+          ],
+          "scores": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_score": 1.0
+        },
+        "logql-deployment-rollout-events": {
+          "category": "loki_query",
+          "passed": 2,
+          "errors": 0,
+          "statuses": [
+            "failed",
+            "passed",
+            "passed"
+          ],
+          "scores": [
+            0.5263,
+            1.0,
+            1.0
+          ],
+          "mean_score": 0.8421
+        },
+        "promql-burn-rate-assessment": {
+          "category": "prometheus_query",
+          "passed": 0,
+          "errors": 0,
+          "statuses": [
+            "failed",
+            "failed",
+            "failed"
+          ],
+          "scores": [
+            0.6238,
+            0.6238,
+            0.6238
+          ],
+          "mean_score": 0.6238
+        },
+        "promql-cache-lag-vs-user-latency": {
+          "category": "prometheus_query",
+          "passed": 0,
+          "errors": 1,
+          "statuses": [
+            "error",
+            "failed",
+            "failed"
+          ],
+          "scores": [
+            0.8333,
+            0.6667,
+            0.6111
+          ],
+          "mean_score": 0.7037
+        },
+        "trace-error-analysis": {
+          "category": "tempo_query",
+          "passed": 2,
+          "errors": 0,
+          "statuses": [
+            "failed",
+            "passed",
+            "passed"
+          ],
+          "scores": [
+            0.625,
+            1.0,
+            1.0
+          ],
+          "mean_score": 0.875
+        }
+      },
+      "note": "ALL-TIME k=3 CHAMPION: 0 exceptions across 54t, list-services-traces 3/3 (1.0), loki_query 0.866 (33.3% Pass^3), tempo_query 0.847. GW15A compact_tempo_metrics=True + max_tool_chars=48000 + default temperature."
+    },
+    {
       "key": "v7_rft_dpo_s035_rag_k3",
       "label": "Neutrino-2 + v7-rft-dpo s=0.35 + KV-Safe RAG",
       "adapter_mb": 49.98,

@@ -160,6 +160,14 @@ All raw JSON reports and Markdown summaries are saved under `reports/` (local `.
 - **Live `o11y-bench` v1.1 `k=3` (`54` trials/model)**: **`v7-rft-dpo s=0.35 + RAG` `#1` Mean Reward (`0.7595`) & `Pass@3` (`77.8%`)**; **`v8-rft-dpo s=0.50 + RAG` `#2` (`0.7186`, tied `#1` `Pass^3 = 33.3%`, lowest flakiness `4`, `#1` `tempo_query = 0.838`, fastest `122.3s/t`)**; **`v3-r32 s=0.50 + RAG` `#3` (`0.6978`, tied `#1` `Pass^3 = 33.3%`, `#1` `Det Checks = 87.0%`)**. Full details in [reports/o11y_bench_v1_1_k3_comparison.md](o11y_bench_v1_1_k3_comparison.md).
 - **Live `o11y-bench` v1.1 `k=1` `RAG=off`**: **`v8-rft-dpo s=0.50`** hit **`47.1% (8/17)`, `0.6530` Mean Reward (`+0.0154` vs `v7` raw), `77.8%` Det Checks, `128.6s/t`, `234/234` cached, `0` `pos=0`, `0` 5xx**.
 
+## Wave 15 — Tempo Compactor (`GW15A`), 400-Task Env, & Long-Context `v9-rft-dpo` (`k=3` Champion!)
+
+- **`GW15A` (`6eb9119`)**: `compact_tempo_metrics=True` (`-92.5%` on `list-services-traces__bDWS48p`: `74,166 → 5,598 ch`) + `max_tool_chars=48000` eliminated `ContextWindowExceededError` across all `126` Wave 15 live Docker trials.
+- **400-task `ProceduralO11yEnv`**: added 20 `$__range` + `patch_dashboard` tasks (`proc-dash-101..120`, 400/400 oracle pass, 0% contamination).
+- **`v9-rft-dpo` training** (`max_seq=4096`, `L18..L23`, `dash:9` train + `dash:1` val, `max_oracle_fraction=0.50`, `peak_mem=23.363 GB`): strongest RFT+DPO held-out curve (`val_loss: 0.7884 → 0.7117`, `val_dpo_loss: 0.6931 → 0.6425`, `val_margin: +0.1137`, `val_dpo_acc: 1.00 [s16] → 0.75 [s64]`).
+- **24-task local screen (`RAG=off`, `--ctx 32k`, `--max-tokens 2048`)**: **`v9-rft-dpo s=0.25`** won decisively: **`79.2% (19/24)`, `72/79 (91.1%)`, `100%` err_rec (`11/11`), `100%` TraceQL/RCA/Err, `24.10s`, `4.92 steps`, `26.8 tok/s`** *(vs `s035`: `70.8%`, `67/79`; `s050`: `70.8%`, `69/79`)*.
+- **Live `o11y-bench` v1.1 `k=3` (`54t`, `GW15A`, default temp)**: **`v9-rft-dpo s=0.25 + GW15A` = NEW ALL-TIME `k=3` CHAMPION**: **`0.7979` Mean Reward (`+0.1001` vs `v3`, `+0.0384` vs `v7`), `54.9%` Pass@1 (`28/51`), `33.3%` Pass^3 (`6/18`), `0` Harbor exceptions (`list-services-traces 3/3 [1.0]`), `603/603` cached, `0` 5xx, `loki_query 0.866 (33.3% Pass^3)`, `tempo_query 0.847`**.
+
 ## Reproduction Commands
 
 ```bash

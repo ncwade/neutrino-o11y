@@ -246,6 +246,17 @@
       "intra_task_kv_resets": 0,
       "proxy_5xx": 0,
       "harbor_exceptions": 0
+    },
+    "neutrino2_v8_rft_dpo_s050_s18": {
+      "total_runtime_s": 2315,
+      "avg_trial_wall_s": 128.6,
+      "speedup_vs_baseline": 2.81,
+      "requests_ok": "234/234",
+      "requests_cached": "234/234",
+      "reset_to_25586": 19,
+      "intra_task_kv_resets": 0,
+      "proxy_5xx": 0,
+      "harbor_exceptions": 2
     }
   },
   "official_o11y1_flash_reference": {
@@ -16946,5 +16957,6 @@
         }
       ]
     }
-  }
+  },
+  "w14_k3_comparison_report": "reports/o11y_bench_v1_1_k3_comparison.json"
 }

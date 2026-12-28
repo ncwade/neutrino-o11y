@@ -410,14 +410,29 @@ def _build_dashboard_extend_task(idx: int, rng: random.Random) -> ProceduralTask
     next_y = max(p["gridPos"]["y"] + p["gridPos"]["h"] for p in seeded_panels)
     next_id = max(p["id"] for p in seeded_panels) + 1
 
+    is_v14_extended = idx >= 60
+    add_third_prom = is_v14_extended and (idx % 2 == 1)
+    second_metric = _PROM_METRICS_POOL[(idx + 3) % len(_PROM_METRICS_POOL)]
+    if second_metric["name"] == target_metric["name"]:
+        second_metric = _PROM_METRICS_POOL[(idx + 4) % len(_PROM_METRICS_POOL)]
+    second_panel_title = f"{svc} {second_metric['title']}"
+    if is_v14_extended:
+        add_logs_panel = True
+        add_annotation = True
+    seeded_annotation = {
+        "name": "Existing Ops Marker",
+        "enable": True,
+        "datasource": {"type": "grafana", "uid": "-- Grafana --"},
+        "type": "dashboard",
+    }
     initial_dash: dict[str, Any] = {
         "uid": uid,
         "title": title,
         "schemaVersion": 39,
         "version": 1,
         "time": {"from": "now-6h", "to": "now"},
-        "templating": {"list": []},
-        "annotations": {"list": []},
+        "templating": {"list": [{"name": "env", "type": "custom", "query": "prod,staging"}]},
+        "annotations": {"list": [copy.deepcopy(seeded_annotation)] if is_v14_extended else []},
         "panels": seeded_panels,
     }
 
@@ -425,6 +440,11 @@ def _build_dashboard_extend_task(idx: int, rng: random.Random) -> ProceduralTask
         f'sum(rate({target_metric["name"]}{{service="{svc}"}}[5m]))'
         if target_metric["type"] == "counter"
         else f'max_over_time({target_metric["name"]}{{service="{svc}"}}[5m])'
+    )
+    second_expr = (
+        f'sum(rate({second_metric["name"]}{{service="{svc}"}}[5m]))'
+        if second_metric["type"] == "counter"
+        else f'avg_over_time({second_metric["name"]}{{service="{svc}"}}[5m])'
     )
     available_metrics = sorted({m["name"] for m in _PROM_METRICS_POOL})
 
@@ -533,7 +553,7 @@ def _build_dashboard_extend_task(idx: int, rng: random.Random) -> ProceduralTask
             if not loki_match:
                 fails.append("missing_or_invalid_new_loki_panel")
 
-        # (e) Optional annotation
+        # (e) Optional annotation (+ preserve seeded annotation when present)
         if add_annotation:
             anns = (saved.get("annotations") or {}).get("list") or []
             ann_ok = any(
@@ -542,6 +562,35 @@ def _build_dashboard_extend_task(idx: int, rng: random.Random) -> ProceduralTask
             )
             if not ann_ok:
                 fails.append("missing_annotation")
+            if is_v14_extended:
+                kept_existing = any(
+                    isinstance(a, dict) and str(a.get("name", "")) == seeded_annotation["name"]
+                    for a in anns
+                )
+                if not kept_existing:
+                    fails.append("seeded_annotation_deleted")
+
+        # (e2) Optional 3rd panel on multi-panel extend tasks + templating/time preserved
+        if add_third_prom:
+            third_ok = False
+            for p in panels:
+                if p.get("title") == second_panel_title:
+                    ds_uid = (p.get("datasource") or {}).get("uid") if isinstance(p.get("datasource"), dict) else p.get("datasource")
+                    for t in p.get("targets") or []:
+                        t_ds = (t.get("datasource") or {}).get("uid") if isinstance(t.get("datasource"), dict) else (t.get("datasource") or ds_uid)
+                        expr = str(t.get("expr", ""))
+                        if t_ds == _PROM_DS_UID and second_metric["name"] in expr and svc in expr and validate_promql_syntax(expr).passed:
+                            third_ok = True
+            if not third_ok:
+                fails.append("missing_or_invalid_second_prom_panel")
+        if is_v14_extended:
+            if saved.get("uid") != uid:
+                fails.append("uid_changed")
+            if not (saved.get("time") or {}).get("from"):
+                fails.append("time_range_removed")
+            tmpl_names = {t.get("name") for t in ((saved.get("templating") or {}).get("list") or []) if isinstance(t, dict)}
+            if "env" not in tmpl_names:
+                fails.append("templating_variable_deleted")
 
         # Check all panel datasources valid
         for p in panels:
@@ -558,23 +607,29 @@ def _build_dashboard_extend_task(idx: int, rng: random.Random) -> ProceduralTask
         if not any(h.name == "get_dashboard_by_uid" and not h.is_error for h in sess.history):
             fails.append("did_not_read_existing_dashboard")
 
-        total_checks = 5 + int(add_logs_panel) + int(add_annotation)
+        total_checks = 5 + int(add_logs_panel) + int(add_annotation) + int(add_third_prom) + (4 if is_v14_extended else 0)
         score = max(0.0, (total_checks - len(fails)) / total_checks)
         return GradeResult(passed=(len(fails) == 0), score=round(score, 4), failed_checks=fails)
 
     extras = []
+    if add_third_prom:
+        extras.append(f'a second Prometheus panel titled exactly "{second_panel_title}" using `{_PROM_DS_UID}` and metric `{second_metric["name"]}` filtered to `service="{svc}"`')
     if add_logs_panel:
         extras.append(f'a logs panel titled exactly "{logs_panel_title}" querying Loki (`{_LOKI_DS_UID}`) for `{{service="{svc}",level="warn"}}`')
     if add_annotation:
-        extras.append(f'a Loki deployment annotation named "{ann_name}" matching `service="{svc}"`')
+        keep_note = " (preserving existing annotations)" if is_v14_extended else ""
+        extras.append(f'a Loki release marker annotation named "{ann_name}" matching `service="{svc}"`{keep_note}')
     extras_txt = (" Also add " + " and ".join(extras) + ".") if extras else ""
+    verify_txt = " Verify the saved dashboard afterward using `get_dashboard_by_uid`." if is_v14_extended else ""
 
     prompt = (
         f'Extend the existing Grafana dashboard `{uid}` ("{title}") without modifying or removing '
-        f'any of its {n_seeded} existing panels. Add a new Prometheus panel titled exactly '
+        f'any of its {n_seeded} existing panels'
+        + (", templating variables, time range, or uid" if is_v14_extended else "")
+        + f'. Add a new Prometheus panel titled exactly '
         f'"{new_panel_title}" using datasource `{_PROM_DS_UID}` and metric `{target_metric["name"]}` '
         f'filtered to `service="{svc}"` placed below existing panels (non-overlapping `gridPos`).'
-        f"{extras_txt} Save the updated dashboard and summarize what you added."
+        f"{extras_txt}{verify_txt} Save the updated dashboard and summarize what you added."
     )
 
     def _oracle() -> list[dict[str, Any]]:
@@ -595,15 +650,28 @@ def _build_dashboard_extend_task(idx: int, rng: random.Random) -> ProceduralTask
             "fieldConfig": {"defaults": {"unit": target_metric["unit"]}},
         }
         dash["panels"].append(new_p)
+        cur_next_id = next_id + 1
         if add_logs_panel:
             dash["panels"].append({
-                "id": next_id + 1,
+                "id": cur_next_id,
                 "title": logs_panel_title,
                 "type": "logs",
                 "datasource": {"type": "loki", "uid": _LOKI_DS_UID},
                 "gridPos": {"x": 12, "y": next_y, "w": 12, "h": 8},
                 "targets": [{"refId": "A", "expr": f'{{service="{svc}",level="warn"}}', "datasource": {"type": "loki", "uid": _LOKI_DS_UID}}],
             })
+            cur_next_id += 1
+        if add_third_prom:
+            dash["panels"].append({
+                "id": cur_next_id,
+                "title": second_panel_title,
+                "type": "timeseries",
+                "datasource": {"type": "prometheus", "uid": _PROM_DS_UID},
+                "gridPos": {"x": 0, "y": next_y + 8, "w": 24, "h": 8},
+                "targets": [{"refId": "A", "expr": second_expr, "datasource": {"type": "prometheus", "uid": _PROM_DS_UID}}],
+                "fieldConfig": {"defaults": {"unit": second_metric["unit"]}},
+            })
+            cur_next_id += 1
         if add_annotation:
             dash.setdefault("annotations", {}).setdefault("list", []).append({
                 "name": ann_name,
@@ -615,7 +683,23 @@ def _build_dashboard_extend_task(idx: int, rng: random.Random) -> ProceduralTask
         msgs.append({"role": "assistant", "content": "", "tool_calls": tcs2})
         upd = s.call_tool("update_dashboard", {"dashboard": dash, "overwrite": True})
         msgs.append({"role": "tool", "tool_call_id": "c2", "name": "update_dashboard", "content": upd})
-        msgs.append({"role": "assistant", "content": f'Updated dashboard `{uid}` preserving all {n_seeded} existing panels and added "{new_panel_title}"' + (f', "{logs_panel_title}"' if add_logs_panel else "") + (f', and annotation "{ann_name}"' if add_annotation else "") + "."})
+        if is_v14_extended:
+            tcs3 = [_make_tool_call("c3", "get_dashboard_by_uid", {"uid": uid})]
+            msgs.append({"role": "assistant", "content": "", "tool_calls": tcs3})
+            ver = s.call_tool("get_dashboard_by_uid", {"uid": uid})
+            msgs.append({"role": "tool", "tool_call_id": "c3", "name": "get_dashboard_by_uid", "content": ver})
+        msgs.append({
+            "role": "assistant",
+            "content": (
+                f'Updated and verified dashboard `{uid}` preserving all {n_seeded} existing panels'
+                + (f', templating, time range, and "{seeded_annotation["name"]}"' if is_v14_extended else "")
+                + f' and added "{new_panel_title}"'
+                + (f', "{second_panel_title}"' if add_third_prom else "")
+                + (f', "{logs_panel_title}"' if add_logs_panel else "")
+                + (f', and annotation "{ann_name}"' if add_annotation else "")
+                + "."
+            ),
+        })
         return msgs
 
     _make_session = lambda: MockSession(_handler)
@@ -627,7 +711,16 @@ def _build_dashboard_extend_task(idx: int, rng: random.Random) -> ProceduralTask
         _session_factory=_make_session,
         _grader=_grade,
         _oracle_builder=_oracle,
-        metadata={"service": svc, "uid": uid, "new_panel": new_panel_title, "seeded_count": n_seeded},
+        metadata={
+            "service": svc,
+            "uid": uid,
+            "new_panel": new_panel_title,
+            "seeded_count": n_seeded,
+            "has_annotation": add_annotation,
+            "multi_panel_v14": add_third_prom,
+            "second_panel": second_panel_title if add_third_prom else None,
+            "seeded_annotation": seeded_annotation["name"] if is_v14_extended else None,
+        },
     )
 
 
@@ -640,10 +733,17 @@ def _build_logql_aggregate_task(idx: int, rng: random.Random) -> ProceduralTask:
     event_name = field_spec["event"]
     num_field = field_spec["field"]
     fmt = "json" if idx % 2 == 0 else "logfmt"
-    mode = ("count", "max", "sum_by", "regex_exclude", "parser_filter")[idx % 5]
+    if idx >= 60:
+        mode = ("multi_filter", "quantile_unwrap")[idx % 2]
+        if mode == "quantile_unwrap":
+            fmt = "logfmt"
+    else:
+        mode = ("count", "max", "sum_by", "regex_exclude", "parser_filter")[idx % 5]
     raw_limit_default = 50
     total_lines = rng.randint(260, 14000)
     win = "6h" if idx % 2 == 0 else "1h"
+    exact_q95 = round(rng.uniform(310.0, 4800.0), 1)
+    secondary_token = rng.choice(("shard-a", "region-west", "pool-main", "tier-edge"))
 
     # Exact deterministic ground truth across the FULL store (never matching limit=50/100!)
     per_svc_counts = {
@@ -714,6 +814,16 @@ def _build_logql_aggregate_task(idx: int, rng: random.Random) -> ProceduralTask:
             lv_filter = next(iter(lv_vals)) if len(lv_vals) == 1 else None
 
             if info.metric_functions:
+                if "quantile_over_time" in info.metric_functions and info.unwrap_field == num_field:
+                    val = exact_q95 if (svc_filter in (None, target_svc)) else baseline_max
+                    return {
+                        "status": "success",
+                        "window": win,
+                        "data": {
+                            "resultType": "vector",
+                            "result": [{"metric": {"service": svc_filter or target_svc}, "value": [_BASE_EPOCH_S, str(val)]}],
+                        },
+                    }, False
                 if "max_over_time" in info.metric_functions and info.unwrap_field == num_field:
                     val = exact_peak if (svc_filter in (None, target_svc)) else baseline_max
                     return {
@@ -725,6 +835,16 @@ def _build_logql_aggregate_task(idx: int, rng: random.Random) -> ProceduralTask:
                         },
                     }, False
                 if "count_over_time" in info.metric_functions:
+                    if mode == "multi_filter":
+                        has_ev = any(op == "|=" and event_name in t for op, t in info.line_filters)
+                        has_sec = any(op == "|=" and secondary_token in t for op, t in info.line_filters)
+                        has_neg = any(op == "!=" and "probe" in t.lower() for op, t in info.line_filters)
+                        cnt = exact_count if (has_ev and has_sec and has_neg) else (exact_count + noise_count if has_ev else exact_count - 23)
+                        return {
+                            "status": "success",
+                            "window": win,
+                            "data": {"resultType": "vector", "result": [{"metric": {"service": svc_filter or target_svc}, "value": [_BASE_EPOCH_S, str(cnt)]}]},
+                        }, False
                     if mode == "regex_exclude":
                         has_rx = any(op == "|~" for op, _ in info.line_filters)
                         has_neg = any(op == "!=" and "healthcheck" in t.lower() for op, t in info.line_filters)
@@ -813,6 +933,24 @@ def _build_logql_aggregate_task(idx: int, rng: random.Random) -> ProceduralTask:
             f'BEFORE the numeric filter, and aggregate with `sum(count_over_time(...[{win}]))`. Report the exact integer count.'
         )
         oracle_ans = f"Over `{win}`, `{target_svc}` had exactly {filtered_count} `{event_name}` lines with `{num_field} > {threshold_val}`."
+    elif mode == "multi_filter":
+        expected_val = float(exact_count)
+        oracle_q = f'sum(count_over_time({{service="{target_svc}"}} |= "{event_name}" |= "{secondary_token}" != "probe" [{win}]))'
+        prompt = (
+            f'Using Loki (`{_LOKI_DS_UID}`), count ALL log lines for `{target_svc}` over the bounded `[{win}]` window '
+            f'that contain BOTH `"{event_name}"` AND `"{secondary_token}"` (`|=`), while excluding `"probe"` (`!=`). '
+            f'Raw fetches truncate at limit=50/100; use `sum(count_over_time(...[{win}]))`. Report the exact integer count.'
+        )
+        oracle_ans = f"Over `{win}`, `{target_svc}` logged exactly {exact_count} lines matching `{event_name}` and `{secondary_token}` excluding `probe`."
+    elif mode == "quantile_unwrap":
+        expected_val = exact_q95
+        oracle_q = f'quantile_over_time(0.95, {{service="{target_svc}"}} |= "{event_name}" | logfmt | __error__="" | unwrap {num_field} [{win}])'
+        prompt = (
+            f'Using Loki (`{_LOKI_DS_UID}`), compute the EXACT p95 `{num_field}` across ALL `{event_name}` logfmt lines '
+            f'for `{target_svc}` over `[{win}]` using `quantile_over_time(0.95, ... | logfmt | __error__="" | unwrap {num_field} [{win}])`. '
+            f'Raw fetches truncate at limit=50/100. Report the exact p95 value.'
+        )
+        oracle_ans = f"The exact p95 `{num_field}` for `{target_svc}` (`{event_name}`) over `{win}` is {exact_q95}."
     else:
         expected_val = float(exact_count)
         oracle_q = f'sum by (service) (count_over_time({{level="error"}} |= "{event_name}" [{win}]))'
@@ -832,6 +970,14 @@ def _build_logql_aggregate_task(idx: int, rng: random.Random) -> ProceduralTask:
                 info = parse_logql(q_str)
                 if mode == "max" and "max_over_time" in info.metric_functions and info.unwrap_field == num_field and fmt in info.parsers:
                     agg_ok = True
+                elif mode == "quantile_unwrap" and "quantile_over_time" in info.metric_functions and info.unwrap_field == num_field and "logfmt" in info.parsers:
+                    agg_ok = True
+                elif mode == "multi_filter" and "count_over_time" in info.metric_functions:
+                    has_ev = any(op == "|=" and event_name in t for op, t in info.line_filters)
+                    has_sec = any(op == "|=" and secondary_token in t for op, t in info.line_filters)
+                    has_neg = any(op == "!=" and "probe" in t.lower() for op, t in info.line_filters)
+                    if has_ev and has_sec and has_neg:
+                        agg_ok = True
                 elif mode == "regex_exclude" and "count_over_time" in info.metric_functions:
                     has_rx = any(op == "|~" for op, _ in info.line_filters)
                     has_neg = any(op == "!=" and "healthcheck" in t.lower() for op, t in info.line_filters)
@@ -855,6 +1001,9 @@ def _build_logql_aggregate_task(idx: int, rng: random.Random) -> ProceduralTask:
             if mode == "max":
                 if not _has_number(ans, exact_peak, exact_int=False, rel_tol=0.01):
                     fails.append(f"wrong_peak_value_expected_{exact_peak}")
+            elif mode == "quantile_unwrap":
+                if not _has_number(ans, exact_q95, exact_int=False, rel_tol=0.01):
+                    fails.append(f"wrong_q95_value_expected_{exact_q95}")
             else:
                 if not _has_number(ans, expected_val, exact_int=True):
                     fails.append(f"wrong_count_expected_{int(expected_val)}")
@@ -1058,8 +1207,12 @@ def _build_multi_signal_rca_task(idx: int, rng: random.Random) -> ProceduralTask
     leaf_dur_ms = round(rng.uniform(620.0, 4200.0), 1)
     otlp_trace = _build_otlp_trace(trace_id, healthy_a, culprit, culprit, "POST /v2/request", f"{culprit}.process", leaf_dur_ms + 30.0, leaf_dur_ms + 12.0, leaf_dur_ms, rng, leaf_error_msg="regression after deploy")
 
+    is_timing_variant = idx >= 60
+    preceded_spike = (idx % 2 == 0)
+    culprit_deploy_ts = "2026-11-30T00:35:00Z" if (not is_timing_variant or preceded_spike) else "2026-11-28T06:00:00Z"
+    spike_onset_ts = "2026-11-30T00:42:00Z"
     deploys = [
-        {"service": culprit, "version": deploy_ver, "ts": "2026-11-30T00:35:00Z", "status": "rolled_out"},
+        {"service": culprit, "version": deploy_ver, "ts": culprit_deploy_ts, "status": "rolled_out"},
         {"service": healthy_b, "version": "v1.2.0", "ts": "2026-11-28T10:00:00Z", "status": "stable"},
     ]
 
@@ -1088,8 +1241,8 @@ def _build_multi_signal_rca_task(idx: int, rng: random.Random) -> ProceduralTask
             if not parse_logql(logql).valid:
                 return {"isError": True, "error": "LogQL syntax error"}, True
             logs = [
-                {"service": culprit, "level": "error", "line": f'level=error service={culprit} version={deploy_ver} msg="regression peak {metric_spec["name"]}={peak_val}" trace_id={trace_id}'},
-                {"service": false_lead, "level": "warn", "line": f'level=warn service={false_lead} msg="benign retry ok"'},
+                {"service": culprit, "level": "error", "ts": spike_onset_ts, "line": f'level=error ts={spike_onset_ts} service={culprit} version={deploy_ver} msg="spike onset peak {metric_spec["name"]}={peak_val}" trace_id={trace_id}'},
+                {"service": false_lead, "level": "warn", "ts": "2026-11-30T00:43:10Z", "line": f'level=warn service={false_lead} msg="benign retry ok"'},
             ]
             # Filter by service if specified
             sel = parse_logql(logql).stream_labels.get("service", set())
@@ -1131,9 +1284,27 @@ def _build_multi_signal_rca_task(idx: int, rng: random.Random) -> ProceduralTask
             if not _negated_clean_service(ans, clean_svc):
                 fails.append(f"did_not_rule_out_{clean_svc}")
 
-        score = max(0.0, (7 - len(fails)) / 7)
+        # Timestamp-correlation check for idx >= 60 variants
+        if is_timing_variant:
+            yes_words = ("preceded", "before the spike", "just before", "triggered by the deploy", "yes")
+            no_words = ("did not precede", "days earlier", "unrelated to a recent deploy", "not preceded", "no recent deploy", "older deploy", "48h earlier")
+            if preceded_spike:
+                if not any(w in ans_low for w in yes_words) or any(w in ans_low for w in ("did not precede", "not preceded", "no recent deploy")):
+                    fails.append("wrong_deploy_precedence_expected_yes")
+            else:
+                if not any(w in ans_low for w in no_words):
+                    fails.append("wrong_deploy_precedence_expected_no")
+
+        total_checks = 7 + (1 if is_timing_variant else 0)
+        score = max(0.0, (total_checks - len(fails)) / total_checks)
         return GradeResult(passed=(len(fails) == 0), score=round(score, 4), failed_checks=fails)
 
+    timing_ask = (
+        f" Also compare the `{culprit}` release timestamp against the spike onset (`{spike_onset_ts}`) "
+        f"and state clearly whether the deploy preceded the spike or was an older deploy."
+        if is_timing_variant
+        else ""
+    )
     prompt = (
         f"Investigate a `1h` multi-service incident across `{', '.join(all_svcs)}` "
         f"(datasources: Prometheus `{_PROM_DS_UID}`, Loki `{_LOKI_DS_UID}`, Tempo `{_TEMPO_DS_UID}`; "
@@ -1141,7 +1312,7 @@ def _build_multi_signal_rca_task(idx: int, rng: random.Random) -> ProceduralTask
         f"(you can call them in parallel). Report concisely: (1) the single culprit service, "
         f"(2) its exact deployed version, (3) its exact peak `{metric_spec['name']}` value, and "
         f"(4) explicitly state that the other three services (including any benign warning noise) "
-        f"are healthy / unaffected."
+        f"are healthy / unaffected.{timing_ask}"
     )
 
     def _oracle() -> list[dict[str, Any]]:
@@ -1158,11 +1329,17 @@ def _build_multi_signal_rca_task(idx: int, rng: random.Random) -> ProceduralTask
             fn = tc["function"]["name"]
             fa = json.loads(tc["function"]["arguments"])
             msgs.append({"role": "tool", "tool_call_id": tc["id"], "name": fn, "content": s.call_tool(fn, fa)})
+        timing_ans = ""
+        if is_timing_variant:
+            if preceded_spike:
+                timing_ans = f" Yes, release `{deploy_ver}` at `{culprit_deploy_ts}` preceded the spike onset at `{spike_onset_ts}`."
+            else:
+                timing_ans = f" No, release `{deploy_ver}` at `{culprit_deploy_ts}` was an older deploy (~2 days earlier) and did not precede the spike at `{spike_onset_ts}`."
         msgs.append({
             "role": "assistant",
             "content": (
                 f"Culprit service: `{culprit}` deployed at `{deploy_ver}`, with peak `{metric_spec['name']}` "
-                f"= {peak_val} (failing trace `{trace_id}`). `{false_lead}` is benign noise and is "
+                f"= {peak_val} (failing trace `{trace_id}`).{timing_ans} `{false_lead}` is benign noise and is "
                 f"unaffected (only benign warnings). `{healthy_a}` and `{healthy_b}` are healthy with no regression."
             ),
         })
@@ -1184,6 +1361,8 @@ def _build_multi_signal_rca_task(idx: int, rng: random.Random) -> ProceduralTask
             "deploy_version": deploy_ver,
             "metric": metric_spec["name"],
             "peak_val": peak_val,
+            "timing_variant": is_timing_variant,
+            "preceded_spike": preceded_spike if is_timing_variant else None,
         },
     )
 
@@ -1495,27 +1674,49 @@ def _build_promql_query_task(idx: int, rng: random.Random) -> ProceduralTask:
 
 # --- Public Generator ---
 
+DEFAULT_COUNTS_BY_CATEGORY: dict[str, int] = {
+    "dashboard_extend": 100,
+    "logql_aggregate": 80,
+    "tempo_trace_ms": 60,
+    "multi_signal_rca": 80,
+    "promql_query": 60,
+}
+
+
 def generate_procedural_tasks(
     seed: int = 2026,
-    n_per_category: int = 60,
+    n_per_category: int | None = None,
     *,
+    counts_by_category: dict[str, int] | None = None,
     blocklist_path: Path | None = None,
     check_contamination: bool = True,
 ) -> list[ProceduralTask]:
-    """Generate seed-reproducible procedural observability tasks across 5 categories."""
+    """Generate seed-reproducible procedural observability tasks across 5 categories.
+
+    Defaults to 380 tasks (dashboard_extend=100, logql_aggregate=80,
+    multi_signal_rca=80, promql_query=60, tempo_trace_ms=60). Passing
+    `n_per_category` preserves uniform-count behavior for backward compatibility.
+    """
+    if counts_by_category is not None:
+        counts = {cat: int(counts_by_category.get(cat, 0)) for cat in ALL_PROCEDURAL_CATEGORIES}
+    elif n_per_category is not None:
+        counts = {cat: int(n_per_category) for cat in ALL_PROCEDURAL_CATEGORIES}
+    else:
+        counts = dict(DEFAULT_COUNTS_BY_CATEGORY)
+
     rng = random.Random(seed)
     local_terms, o11y_phrases = _get_blocklist(blocklist_path)
     tasks: list[ProceduralTask] = []
 
-    for i in range(n_per_category):
+    for i in range(counts["dashboard_extend"]):
         tasks.append(_build_dashboard_extend_task(i, rng))
-    for i in range(n_per_category):
+    for i in range(counts["logql_aggregate"]):
         tasks.append(_build_logql_aggregate_task(i, rng))
-    for i in range(n_per_category):
+    for i in range(counts["tempo_trace_ms"]):
         tasks.append(_build_tempo_trace_ms_task(i, rng))
-    for i in range(n_per_category):
+    for i in range(counts["multi_signal_rca"]):
         tasks.append(_build_multi_signal_rca_task(i, rng))
-    for i in range(n_per_category):
+    for i in range(counts["promql_query"]):
         tasks.append(_build_promql_query_task(i, rng))
 
     if check_contamination:

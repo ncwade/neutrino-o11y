@@ -20,6 +20,7 @@
 | **Neutrino-2 + WARP v3v7 (50/50 r=32) (4.84 GB + 50 MB)** | 18 | 18 | 50.0% (9/18) | 50.0% (9/18, k=1) | 0.7079 | 72.2% |
 | **Neutrino-2 + v4-r128 s=0.50 (4.84 GB + 200 MB)** | 18 | 18 | 50.0% (9/18) | 50.0% (9/18, k=1) | 0.7038 | 77.8% |
 | **Neutrino-2 + v5-r48 s=0.25 (4.84 GB + 75 MB)** | 18 | 18 | 50.0% (9/18) | 50.0% (9/18, k=1) | 0.6541 | 72.2% |
+| **Neutrino-2 + v8-rft-dpo s=0.50 (4.84 GB + 50 MB)** | 18 | 18 | 47.1% (8/18) | 44.4% (8/18, k=1) | 0.6530 | 77.8% |
 | **Neutrino-2 + v7-rft-dpo s=0.35 (4.84 GB + 50 MB)** | 18 | 18 | 38.9% (7/18) | 38.9% (7/18, k=1) | 0.6376 | 77.8% |
 | **Neutrino-2 + v6-rft-dpo s=0.50 (4.84 GB + 50 MB)** | 18 | 18 | 44.4% (8/18) | 44.4% (8/18, k=1) | 0.6138 | 77.8% |
 | **Neutrino-2 + v3-r32 s=0.50 + Upgraded GW/KB (4.84 GB + 50 MB)** | 18 | 18 | 38.9% (7/18) | 38.9% (7/18, k=1) | 0.5986 | 83.3% |
@@ -67,4 +68,12 @@
 - **Live Docker `grafana/o11y-bench` v1.1** (exact Wave 6 `ProxyConfig()` defaults + 25-chunk KB):
   - **`WARP v3v7 (50/50 r=32) + KV-Safe RAG`**: **`61.1% (11/18), 0.7807 Mean Reward, 88.9% Det Checks (ties champ!), 0.109 Harbor official (ties all-time high!), 0 exceptions, 143.9s/trial`**. Cleanly combined `v3`'s **`dashboarding 33.3% (0.832)`** + **`investigation 66.7% (0.765)`** with `v7`'s **`tempo_query 100.0% (1.000)`** (`grafana_api 100%`, `prometheus_query 66.7% [0.749]`, `loki_query 0.0% [0.338]`).
   - **`WARP v3v7 (50/50 r=32)` (`RAG=off`)**: **`50.0% (9/18), 0.7079 Mean Reward (+0.0703 vs `v7` raw, +0.0941 vs `v6` raw!), 127.5s/trial (2.83×), 287/287 cached, 0 pos0, 0 exceptions`** (`grafana_api 100%`, `prometheus_query 100%`).
-  - **Overall champion**: **`v3-r32 s=0.50 + KV-Safe RAG` (`49.98 MB`, `0.8628` Mean Reward, `66.7%` Pass@1, `88.9%` Det Checks)** remains #1 overall.
+  - **Overall `k=1` leader**: **`v3-r32 s=0.50 + KV-Safe RAG` (`49.98 MB`, `0.8628` Mean Reward, `66.7%` Pass@1, `88.9%` Det Checks)**; see Wave 14 `k=3` (54t/model) analysis below and in [reports/o11y_bench_v1_1_k3_comparison.md](o11y_bench_v1_1_k3_comparison.md).
+
+## Wave 14 Analysis — Multi-Trial `k=3` (54t/Model) & Iterative Round 2 `v7 → v8-rft-dpo`
+
+- **Multi-trial `k=3` live leaderboard (`54` trials/model, Wave 6 defaults + 25-chunk KB)**:
+  - **`v7-rft-dpo s=0.35 + KV-Safe RAG`**: **`0.7595` Mean Reward (#1)**, `50.0%` Pass@1 (`27/54`), `27.8%` Pass^3 (`5/18`), **`77.8%` Pass@3 (`14/18`)**, `5 / 9 / 4` (`3/3 / flaky / 0/3`), `141.1s/t`, `704/704` cached, `1` intra-task `pos=0`, `0` 5xx, `2` exc.
+  - **`v8-rft-dpo s=0.50 + KV-Safe RAG`**: **`0.7186` Mean Reward (#2, `+0.0208` vs `v3`)**, `47.1%` Pass@1 (`24/51`, `3` err), **`33.3%` Pass^3 (`6/18`, ties #1)**, `55.6%` Pass@3 (`10/18`), `6 / 4 / 8` (lowest flakiness!), **`122.3s/t` (fastest `k=3`, `2.95×`)**, `638/638` cached, **`0` intra-task `pos=0`**, `0` 5xx, `1` exc.
+  - **`v3-r32 s=0.50 + KV-Safe RAG`**: `0.6978` Mean Reward (#3), `50.0%` Pass@1 (`26/52`, `2` err), **`33.3%` Pass^3 (`6/18`, ties #1)**, `66.7%` Pass@3 (`12/18`), `6 / 6 / 6`, `126.9s/t`, `690/690` cached, **`0` intra-task `pos=0`**, `0` 5xx, `1` exc, **`87.0%` Det Checks (#1)**, **`0.091` Harbor off. (#1)**.
+- **`v8-rft-dpo s=0.50` (`RAG=off`, `k=1`, `18t`)**: **`47.1% (8/17)`, `0.6530` Mean Reward (`+0.0154` vs `v7` raw, `+0.0392` vs `v6` raw), `77.8%` Det Checks, `128.6s/t` (`2.81×`), `234/234` cached, `0` `pos=0`, `0` 5xx, `2` exc** (`find-slow-requests` `AgentTimeoutError`, `find-slow-traces` `NonZeroAgentExitCodeError`). Jumped on `loki_query` (`0% → 66.7%`), `tempo_query` (`33.3% → 66.7%`), and `investigation` (`0.565 → 0.766`), while `dashboarding` dropped (`0.565 → 0.130`).

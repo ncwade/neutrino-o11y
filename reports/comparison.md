@@ -152,6 +152,14 @@ All raw JSON reports and Markdown summaries are saved under `reports/` (local `.
 - **Wave 2**: `w2_neutrino2_raw`, `w2_neutrino2_rag`, `w2_neutrino2_fadapt`, `w2_neutrino2_fadapt_rag`
 - **Wave 1**: `neutrino2_raw`, `neutrino2_rag`, `qwen3_0.6b_base`, `qwen3_0.6b_ft`, `qwen3_1.7b_base`, `qwen3_1.7b_ft`, `qwen3_1.7b_ft_rag`
 
+## Wave 14 — 380-Task `ProceduralO11yEnv`, Iterative `v7 → v8-rft-dpo`, & Multi-Trial `k=3` (54t/Model)
+
+- **380-task `ProceduralO11yEnv` upgrade** (`dashboard_extend` `100`, `logql_aggregate` `80`, `multi_signal_rca` `80`, `promql_query` `60`, `tempo_trace_ms` `60`; 0% contamination, 380/380 oracle pass = 100%).
+- **Round 2 `v7 → v8-rft-dpo`** (`56` fresh unseen tasks / `168` Apache-2.0 `Inkling-2-Mini + v7-mlx @ 0.35` rollouts, `50` DPO pairs = `66.0%` on-policy, `L12..L23`, `peak_mem=25.157 GB`, `val_loss: 0.7505 → 0.7179`, `val_nll_chosen: 0.1912 → 0.1099 [-42.5%]`).
+- **24-task local screen (`RAG=off`, `--ctx 32k`, `--max-tokens 2048`)**: **`v8-rft-dpo s=0.50`** won: **`79.2% (19/24)`, `70/79 (88.6%)`, `100%` LogQL/TraceQL/Err, `75%` PromQL/RCA, `25%` Dash, `84.2%` err_rec (`16/19`), `22.22s`, `4.83 steps`, `26.2 tok/s`** *(vs `s035`: `75.0%`, `69/79`, `23.87s`; `s025`: `75.0%`, `68/79`, `23.27s`)*.
+- **Live `o11y-bench` v1.1 `k=3` (`54` trials/model)**: **`v7-rft-dpo s=0.35 + RAG` `#1` Mean Reward (`0.7595`) & `Pass@3` (`77.8%`)**; **`v8-rft-dpo s=0.50 + RAG` `#2` (`0.7186`, tied `#1` `Pass^3 = 33.3%`, lowest flakiness `4`, `#1` `tempo_query = 0.838`, fastest `122.3s/t`)**; **`v3-r32 s=0.50 + RAG` `#3` (`0.6978`, tied `#1` `Pass^3 = 33.3%`, `#1` `Det Checks = 87.0%`)**. Full details in [reports/o11y_bench_v1_1_k3_comparison.md](o11y_bench_v1_1_k3_comparison.md).
+- **Live `o11y-bench` v1.1 `k=1` `RAG=off`**: **`v8-rft-dpo s=0.50`** hit **`47.1% (8/17)`, `0.6530` Mean Reward (`+0.0154` vs `v7` raw), `77.8%` Det Checks, `128.6s/t`, `234/234` cached, `0` `pos=0`, `0` 5xx**.
+
 ## Reproduction Commands
 
 ```bash

@@ -60,6 +60,7 @@ _SPECIAL_STRIP = (
 
 DEFAULT_TEMPERATURES = (0.2, 0.7, 0.9)
 CATEGORY_MAX_TURNS: dict[str, int] = {
+    "dashboard_extend": 8,
     "multi_signal_rca": 8,
 }
 
@@ -67,6 +68,79 @@ CATEGORY_MAX_TURNS: dict[str, int] = {
 def max_turns_for_category(category: str, default: int = 6) -> int:
     """Return turn budget for a given procedural task category."""
     return int(CATEGORY_MAX_TURNS.get(str(category), default))
+
+
+def parse_category_weights(raw: str) -> dict[str, float]:
+    """Parse `'cat1=0.35,cat2=0.25,...'` into positive normalized category weights."""
+    weights: dict[str, float] = {}
+    for part in raw.split(","):
+        item = part.strip()
+        if not item:
+            continue
+        if "=" not in item:
+            raise ValueError(f"Invalid category weight entry {item!r}; expected 'category=weight'.")
+        k, v = item.split("=", 1)
+        name = k.strip()
+        val = float(v.strip())
+        if not name or val <= 0.0:
+            raise ValueError(f"Category weight must be positive for {name!r}, got {val}.")
+        weights[name] = val
+    if not weights:
+        raise ValueError("At least one category weight must be provided.")
+    total = sum(weights.values())
+    return {k: v / total for k, v in weights.items()}
+
+
+def interleave_tasks_weighted(
+    raw_tasks: list[Any],
+    weights: dict[str, float] | None = None,
+    *,
+    exclude_task_ids: set[str] | frozenset[str] = frozenset(),
+    reverse_within_category: bool = False,
+) -> list[Any]:
+    """Deterministically interleave tasks across categories (round-robin or smooth weighted).
+
+    When `weights` is provided, uses stride/deficit scheduling (`taken[c] / w[c]`)
+    so ANY prefix stopped at a wall-clock cap matches the target category mix closely.
+    Optionally skips `exclude_task_ids` (e.g. Round-1 rollout tasks) and reverses
+    within-category order so newly appended task variants run first.
+    """
+    by_cat: dict[str, list[Any]] = {}
+    for t in raw_tasks:
+        tid = str(getattr(t, "task_id", getattr(t, "id", "")))
+        if exclude_task_ids and tid in exclude_task_ids:
+            continue
+        by_cat.setdefault(str(getattr(t, "category", "unknown")), []).append(t)
+    if reverse_within_category:
+        for lst in by_cat.values():
+            lst.reverse()
+
+    if not weights:
+        out: list[Any] = []
+        max_bucket = max((len(v) for v in by_cat.values()), default=0)
+        for bi in range(max_bucket):
+            for cat_name in sorted(by_cat.keys()):
+                if bi < len(by_cat[cat_name]):
+                    out.append(by_cat[cat_name][bi])
+        return out
+
+    norm_w = {c: float(weights.get(c, 0.0)) for c in by_cat}
+    # Fall back to uniform tiny positive weight for any unlisted category
+    pos_vals = [v for v in norm_w.values() if v > 0.0]
+    fallback = (sum(pos_vals) / len(pos_vals)) if pos_vals else 1.0
+    eff_w = {c: (v if v > 0.0 else fallback) for c, v in norm_w.items()}
+
+    cursors = {c: 0 for c in by_cat}
+    out = []
+    total = sum(len(v) for v in by_cat.values())
+    for _ in range(total):
+        candidates = [c for c, lst in by_cat.items() if cursors[c] < len(lst)]
+        if not candidates:
+            break
+        pick = min(candidates, key=lambda c: (cursors[c] / eff_w[c], -eff_w[c], c))
+        out.append(by_cat[pick][cursors[pick]])
+        cursors[pick] += 1
+    return out
 
 
 def _assert_apache_base_model(model_id: str) -> None:
@@ -790,7 +864,10 @@ def collect_rollouts(
     init_adapter_dir: Path | None,
     output_dir: Path,
     replay_jsonl: Path | None = None,
-    n_per_category: int = 30,
+    n_per_category: int | None = 30,
+    category_weights: dict[str, float] | None = None,
+    exclude_rollouts_jsonl: Path | None = None,
+    reverse_within_category: bool = False,
     temperatures: tuple[float, ...] = DEFAULT_TEMPERATURES,
     rollout_lora_scale: float = 0.50,
     seed: int = 2026,
@@ -828,20 +905,33 @@ def collect_rollouts(
                 completed[str(rec["task_id"])] = rec
         print(f"Resumed {len(completed)} already-collected tasks from {rollouts_path}", flush=True)
 
-    raw_tasks = generate_procedural_tasks(seed=seed, n_per_category=n_per_category)
-    # Round-robin interleave by category so hitting the wall-clock cap yields balanced coverage
-    by_cat: dict[str, list[Any]] = {}
-    for t in raw_tasks:
-        by_cat.setdefault(str(getattr(t, "category", "unknown")), []).append(t)
-    tasks: list[Any] = []
-    max_bucket = max((len(v) for v in by_cat.values()), default=0)
-    for bi in range(max_bucket):
-        for cat_name in sorted(by_cat.keys()):
-            if bi < len(by_cat[cat_name]):
-                tasks.append(by_cat[cat_name][bi])
+    exclude_ids: set[str] = set()
+    if exclude_rollouts_jsonl is not None and exclude_rollouts_jsonl.exists():
+        with exclude_rollouts_jsonl.open("r", encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line:
+                    continue
+                exclude_ids.add(str(json.loads(line)["task_id"]))
+
+    if n_per_category is None:
+        raw_tasks = generate_procedural_tasks(seed=seed)
+    else:
+        raw_tasks = generate_procedural_tasks(seed=seed, n_per_category=n_per_category)
+    tasks = interleave_tasks_weighted(
+        raw_tasks,
+        weights=category_weights,
+        exclude_task_ids=exclude_ids,
+        reverse_within_category=reverse_within_category,
+    )
+    cat_counts: dict[str, int] = {}
+    for t in tasks:
+        cn = str(getattr(t, "category", "unknown"))
+        cat_counts[cn] = cat_counts.get(cn, 0) + 1
     print(
         f"Loaded {len(tasks)} interleaved procedural tasks "
-        f"(seed={seed}, n_per_category={n_per_category}, categories={sorted(by_cat.keys())})",
+        f"(seed={seed}, excluded={len(exclude_ids)}, reverse={reverse_within_category}, "
+        f"counts={dict(sorted(cat_counts.items()))}, weights={category_weights})",
         flush=True,
     )
 
@@ -966,7 +1056,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--init-adapter", type=Path, default=Path("artifacts/adapters/inkling2-mini-o11y-v3-mlx"))
     parser.add_argument("--output-dir", type=Path, default=Path("data/rft_dpo"))
     parser.add_argument("--replay-jsonl", type=Path, default=Path("data/real_world_o11y_v3/prepared/train.jsonl"))
-    parser.add_argument("--n-per-category", type=int, default=30)
+    parser.add_argument("--n-per-category", type=int, default=None, help="If omitted, uses ProceduralO11yEnv's default per-category counts.")
+    parser.add_argument(
+        "--category-weights",
+        type=str,
+        default="",
+        help="Optional weighted interleaving e.g. 'dashboard_extend=0.35,logql_aggregate=0.25,multi_signal_rca=0.20,promql_query=0.10,tempo_trace_ms=0.10'.",
+    )
+    parser.add_argument("--exclude-rollouts", type=Path, default=None, help="Optional prior rollouts.jsonl whose task_ids should be excluded for fresh coverage.")
+    parser.add_argument("--reverse-within-category", action="store_true", help="Run newly appended high-index tasks within each category first.")
     parser.add_argument("--temperatures", type=str, default="0.2,0.7,0.9")
     parser.add_argument("--rollout-lora-scale", type=float, default=0.50)
     parser.add_argument("--seed", type=int, default=2026)
@@ -980,12 +1078,16 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     temps = tuple(float(x.strip()) for x in args.temperatures.split(",") if x.strip())
+    cat_weights = parse_category_weights(args.category_weights) if args.category_weights.strip() else None
     stats = collect_rollouts(
         model_id=args.model,
         init_adapter_dir=args.init_adapter,
         output_dir=args.output_dir,
         replay_jsonl=args.replay_jsonl,
         n_per_category=args.n_per_category,
+        category_weights=cat_weights,
+        exclude_rollouts_jsonl=args.exclude_rollouts,
+        reverse_within_category=args.reverse_within_category,
         temperatures=temps,
         rollout_lora_scale=args.rollout_lora_scale,
         seed=args.seed,

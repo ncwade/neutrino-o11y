@@ -622,7 +622,7 @@ def test_wave12_multi_pair_oracle_cap_replay_and_layer_probe(tmp_path: Path) -> 
     assert DEFAULT_TEMPERATURES == (0.2, 0.7, 0.9)
     assert max_turns_for_category("multi_signal_rca") == 8
     assert max_turns_for_category("promql_query") == 6
-    assert max_turns_for_category("dashboard_extend") == 6
+    assert max_turns_for_category("dashboard_extend") == 8
 
     tools = [{"type": "function", "function": {"name": "query_prometheus", "parameters": {}}}]
     base = [{"role": "system", "content": "sys"}, {"role": "user", "content": "Query p99 latency."}]
@@ -729,6 +729,63 @@ def test_wave12_multi_pair_oracle_cap_replay_and_layer_probe(tmp_path: Path) -> 
     trainable_keys = [k for k, _ in tree_flatten(lm.trainable_parameters())]
     assert trainable_keys and all(k.endswith((".lora_a", ".lora_b")) for k in trainable_keys)
     assert all(f"layers.{i}." not in k for k in trainable_keys for i in (0, 1))
+
+
+def test_wave14_weighted_interleaving_and_dashboard_turn_budget() -> None:
+    from collections import Counter
+    from types import SimpleNamespace
+
+    from neutrino_o11y.training.rft_dpo import (
+        interleave_tasks_weighted,
+        max_turns_for_category,
+        parse_category_weights,
+    )
+
+    assert max_turns_for_category("dashboard_extend") == 8
+    assert max_turns_for_category("multi_signal_rca") == 8
+    assert max_turns_for_category("logql_aggregate") == 6
+    assert max_turns_for_category("promql_query") == 6
+    assert max_turns_for_category("tempo_trace_ms") == 6
+
+    w = parse_category_weights(
+        "dashboard_extend=0.35,logql_aggregate=0.25,multi_signal_rca=0.20,promql_query=0.10,tempo_trace_ms=0.10"
+    )
+    assert sum(w.values()) == pytest.approx(1.0)
+
+    # Mock 380-task env pool matching Wave 14 counts
+    counts_pool = {
+        "dashboard_extend": 100,
+        "logql_aggregate": 80,
+        "multi_signal_rca": 80,
+        "promql_query": 60,
+        "tempo_trace_ms": 60,
+    }
+    raw = [
+        SimpleNamespace(category=cat, idx=i)
+        for cat, n in counts_pool.items()
+        for i in range(n)
+    ]
+    ordered = interleave_tasks_weighted(raw, weights=w)
+    assert len(ordered) == 380
+
+    # Any 70-task prefix (wall-clock cap!) closely tracks 35/25/20/10/10
+    prefix_counts = Counter(t.category for t in ordered[:70])
+    assert 23 <= prefix_counts["dashboard_extend"] <= 26
+    assert 16 <= prefix_counts["logql_aggregate"] <= 19
+    assert 13 <= prefix_counts["multi_signal_rca"] <= 15
+    assert 6 <= prefix_counts["promql_query"] <= 8
+    assert 6 <= prefix_counts["tempo_trace_ms"] <= 8
+
+    # Within-category order preserved deterministically
+    dash_idxs = [t.idx for t in ordered if t.category == "dashboard_extend"]
+    assert dash_idxs == list(range(100))
+
+    # Invalid weights rejected clearly
+    with pytest.raises(ValueError, match="expected 'category=weight'"):
+        parse_category_weights("dashboard_extend:0.5")
+    with pytest.raises(ValueError, match="positive"):
+        parse_category_weights("dashboard_extend=0")
+
 
 
 

@@ -6,17 +6,18 @@ Standalone container inspector & `.fadapt` converter tooling is also published s
 
 ## Headline Benchmark Results (Apple M3 Pro, 36 GB RAM, macOS 27.2.1)
 
-### Wave 14A — Multi-Trial `k=3` Live Docker `grafana/o11y-bench` v1.1 (54 Trials / Model)
+### Wave 14 — Multi-Trial `k=3` Live Docker `grafana/o11y-bench` v1.1 (54 Trials / Model)
 
 Apples-to-apples multi-trial reliability comparison on the exact 18-task stratified slice (`k=3`, `54` trials/checkpoint, `--ctx 64k --kv auto`, `FERMION_CONV_CACHE_MAX_TOKENS=65536`, `--n-concurrent 2`, Wave 6 `ProxyConfig()` defaults + 25-chunk KB). Full per-task reliability matrix in [reports/o11y_bench_v1_1_k3_comparison.md](reports/o11y_bench_v1_1_k3_comparison.md).
 
 | System | Adapter | Pass@1 (54t) | **Pass^3 (3/3)** | **Pass@3 (>=1/3)** | **Mean Reward** | Det Checks | Harbor Off. | 3/3 / Flaky / 0/3 | Avg Trial | Cached | Intra `pos=0` | 5xx | Exc |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: | ---: | ---: | ---: | ---: | ---: |
 | **O11y-1 Flash** *(cloud ref)* | — | 94.4% (51/54) | 83.3% (15/18) | — | 0.9773 *(0.9721 off.)* | 98.2% | 0.9721 | — | — | — | — | — | — |
-| **Neutrino-2 + v7-rft-dpo s=0.35 + KV-Safe RAG** | 49.98 MB | **50.0%** (27/54) | 27.8% (5/18) | **77.8%** (14/18) | **0.7595** *(+0.0617)* | 85.2% | 0.089 | 5 / 9 / **4** | 141.1s *(2.56×)* | **704/704** | 1 | **0** | 2 |
-| **Neutrino-2 + v3-r32 s=0.50 + KV-Safe RAG** | 49.98 MB | **50.0%** (26/52, *2 err*) | **33.3%** (6/18) | 66.7% (12/18) | 0.6978 | **87.0%** | **0.091** | **6** / 6 / 6 | **126.9s** *(2.85×)* | **690/690** | **0** | **0** | **1** |
+| **Neutrino-2 + v7-rft-dpo s=0.35 + KV-Safe RAG** | 49.98 MB | **50.0%** (27/54) | 27.8% (5/18) | **77.8%** (14/18) | **0.7595** *(+0.0617 vs v3)* | 85.2% | 0.089 | 5 / 9 / **4** | 141.1s *(2.56×)* | **704/704** | 1 | **0** | 2 |
+| **Neutrino-2 + v8-rft-dpo s=0.50 + KV-Safe RAG** | 49.98 MB | 47.1% (24/51, *3 err*) | **33.3%** (6/18) | 55.6% (10/18) | 0.7186 *(+0.0208 vs v3)* | 85.2% | 0.076 | **6** / **4** / 8 | **122.3s** *(2.95×)* | **638/638** | **0** | **0** | **1** |
+| **Neutrino-2 + v3-r32 s=0.50 + KV-Safe RAG** | 49.98 MB | **50.0%** (26/52, *2 err*) | **33.3%** (6/18) | 66.7% (12/18) | 0.6978 | **87.0%** | **0.091** | **6** / 6 / 6 | 126.9s *(2.85×)* | **690/690** | **0** | **0** | **1** |
 
-> **Key `k=3` takeaway**: Single-trial `k=1` masked large variance (`v3`: `0.8628` vs `v7`: `0.8249`). Over **54 trials each**, **`v7-rft-dpo s=0.35 + KV-Safe RAG` leads `v3-r32 s=0.50 + KV-Safe RAG` by `+0.0617` Mean Reward (`0.7595` vs `0.6978`) and `+11.1 pp` `Pass@3` (`77.8%` vs `66.7%`, cutting `0/3` failures from `6 → 4`)**, powered by `+0.179` on `prometheus_query`, `+0.179` on `loki_query`, `+0.078` on `investigation`, and `+0.039` on `dashboarding`.
+> **Key `k=3` takeaways**: Single-trial `k=1` masked large variance (`v3`: `0.8628` vs `v7`: `0.8249`). Over **54 trials each**, **`v7-rft-dpo s=0.35 + KV-Safe RAG`** leads `Mean Reward` (**`0.7595`**, `+0.0617` vs `v3`) and `Pass@3` (**`77.8%`**, `14/18`), while Round 2 **`v8-rft-dpo s=0.50 + KV-Safe RAG`** cut flakiness (**`9 → 4` flaky tasks**), tied #1 **`Pass^3` (`33.3%`, incl. first local `33.3%` on `prometheus_query`)**, led **`tempo_query` (`0.838`)**, and set the fastest `k=3` runtime (**`122.3s/t`**, `638/638` cached, `0` intra-task `pos=0`). Round 2's lower `dashboarding` (`0.609`) traces to `dashboard_extend` DPO turns (`3.5k–5.7k` tok) exceeding `max_seq=2560`.
 
 ### Waves 5–6 & 8–13 — Live Docker `grafana/o11y-bench` v1.1 (Stratified 18-Task Subset, 3 × 6 Categories)
 
@@ -42,6 +43,7 @@ Scored against real ARM64 Grafana/Prometheus/Loki/Tempo/`mcp-grafana` Docker sta
 | **Neutrino-2 + WARP v3v7 (50/50 r=32)** *(RAG=off, W13)* | 4.84 GB + 49.98 MB | 50.0% (9/18) | 0.7079 | 72.2% | **100%** | **100%** | 33.3% *(0.538)* | 33.3% *(0.766)* | 0.0% *(0.536)* | 33.3% *(0.407)* | 127.5s *(2.83×, 0 exc)* |
 | **Neutrino-2 + v4-r128 s=0.50** *(RAG=off)* | 4.84 GB + 199.80 MB | 50.0% (9/18) | 0.7038 | 77.8% | **100%** | 66.7% | 33.3% *(0.538)* | **66.7%** *(0.765)* | **33.3%** *(0.832)* | 0.0% | 141.6s *(2.55×)* |
 | **Neutrino-2 + v5-r48 s=0.25** *(RAG=off)* | 4.84 GB + 74.95 MB | 50.0% (9/18) | 0.6541 | 72.2% | **100%** | 33.3% | 33.3% *(0.333)* | **66.7%** *(0.882)* | 0.0% *(0.397)* | **66.7%** | 137.2s *(2.63×)* |
+| **Neutrino-2 + v8-rft-dpo s=0.50** *(RAG=off, W14B)* | 4.84 GB + 49.98 MB | 47.1% (8/17, *1 err*) | 0.6530 | 77.8% | **100%** | 0.0% *(0.619)* | **66.7%** *(0.667)* | 33.3% *(0.766)* | 0.0% *(0.130)* | **66.7%** *(0.667)* | 128.6s *(2.81×)* |
 | **Neutrino-2 + v7-rft-dpo s=0.35** *(RAG=off, W12 F2)* | 4.84 GB + 49.98 MB | 38.9% (7/18) | 0.6376 | 77.8% | **100%** | 33.3% *(0.819)* | 33.3% *(0.538)* | 33.3% *(0.565)* | **33.3%** *(0.565)* | 0.0% | **107.9s** *(3.35×, 0 exc)* |
 | **Neutrino-2 + v6-rft-dpo s=0.50** *(RAG=off, W11 S3)* | 4.84 GB + 49.98 MB | 44.4% (8/18) | 0.6138 | 77.8% | **100%** | 66.7% *(0.930)* | 33.3% *(0.538)* | 33.3% *(0.648)* | **33.3%** *(0.333)* | 0.0% | 109.9s *(3.29×, 0 exc)* |
 | **Neutrino-2 + v3-r32 s=0.50 + Upgraded GW/KB** *(W11 S2 neg — reverted)* | 4.84 GB + 49.98 MB | 38.9% (7/18) | 0.5986 | 83.3% | **100%** | 66.7% *(0.759)* | 33.3% *(0.590)* | 33.3% *(0.682)* | 0.0% *(0.397)* | 0.0% | 138.1s *(2.62×)* |

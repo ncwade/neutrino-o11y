@@ -6,6 +6,18 @@ Standalone container inspector & `.fadapt` converter tooling is also published s
 
 ## Headline Benchmark Results (Apple M3 Pro, 36 GB RAM, macOS 27.2.1)
 
+### Wave 14A — Multi-Trial `k=3` Live Docker `grafana/o11y-bench` v1.1 (54 Trials / Model)
+
+Apples-to-apples multi-trial reliability comparison on the exact 18-task stratified slice (`k=3`, `54` trials/checkpoint, `--ctx 64k --kv auto`, `FERMION_CONV_CACHE_MAX_TOKENS=65536`, `--n-concurrent 2`, Wave 6 `ProxyConfig()` defaults + 25-chunk KB). Full per-task reliability matrix in [reports/o11y_bench_v1_1_k3_comparison.md](reports/o11y_bench_v1_1_k3_comparison.md).
+
+| System | Adapter | Pass@1 (54t) | **Pass^3 (3/3)** | **Pass@3 (>=1/3)** | **Mean Reward** | Det Checks | Harbor Off. | 3/3 / Flaky / 0/3 | Avg Trial | Cached | Intra `pos=0` | 5xx | Exc |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: | ---: | ---: | ---: | ---: | ---: |
+| **O11y-1 Flash** *(cloud ref)* | — | 94.4% (51/54) | 83.3% (15/18) | — | 0.9773 *(0.9721 off.)* | 98.2% | 0.9721 | — | — | — | — | — | — |
+| **Neutrino-2 + v7-rft-dpo s=0.35 + KV-Safe RAG** | 49.98 MB | **50.0%** (27/54) | 27.8% (5/18) | **77.8%** (14/18) | **0.7595** *(+0.0617)* | 85.2% | 0.089 | 5 / 9 / **4** | 141.1s *(2.56×)* | **704/704** | 1 | **0** | 2 |
+| **Neutrino-2 + v3-r32 s=0.50 + KV-Safe RAG** | 49.98 MB | **50.0%** (26/52, *2 err*) | **33.3%** (6/18) | 66.7% (12/18) | 0.6978 | **87.0%** | **0.091** | **6** / 6 / 6 | **126.9s** *(2.85×)* | **690/690** | **0** | **0** | **1** |
+
+> **Key `k=3` takeaway**: Single-trial `k=1` masked large variance (`v3`: `0.8628` vs `v7`: `0.8249`). Over **54 trials each**, **`v7-rft-dpo s=0.35 + KV-Safe RAG` leads `v3-r32 s=0.50 + KV-Safe RAG` by `+0.0617` Mean Reward (`0.7595` vs `0.6978`) and `+11.1 pp` `Pass@3` (`77.8%` vs `66.7%`, cutting `0/3` failures from `6 → 4`)**, powered by `+0.179` on `prometheus_query`, `+0.179` on `loki_query`, `+0.078` on `investigation`, and `+0.039` on `dashboarding`.
+
 ### Waves 5–6 & 8–13 — Live Docker `grafana/o11y-bench` v1.1 (Stratified 18-Task Subset, 3 × 6 Categories)
 
 Scored against real ARM64 Grafana/Prometheus/Loki/Tempo/`mcp-grafana` Docker stacks using the calibrated zero-API-key `o11y_bench_local_judge.py` (**`93.2%` trial agreement / `97.4%` rubric agreement / `+0.0009` reward delta** on all 192 official `O11y-1 Flash` trials). Full 21-way analysis in [reports/o11y_bench_v1_1_comparison.md](reports/o11y_bench_v1_1_comparison.md) & [reports/perf_analysis.md](reports/perf_analysis.md).

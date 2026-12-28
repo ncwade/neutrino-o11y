@@ -34,6 +34,13 @@ def _env_bool(name: str, default: bool) -> bool:
     return raw.strip().lower() in ("1", "true", "yes", "on")
 
 
+def _env_opt_float(name: str) -> float | None:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return None
+    return float(raw.strip())
+
+
 @dataclass
 class ProxyConfig:
     """Configuration for the Neutrino-2 Observability Gateway proxy."""
@@ -48,6 +55,7 @@ class ProxyConfig:
     compact_prom_ranges: bool = True
     prom_max_points: int = 20
     prom_max_sample: int = 12
+    compact_tempo_metrics: bool = True
     compact_loki: bool = False
     loki_max_lines: int = 24
     loki_max_chars: int = 6000
@@ -55,10 +63,12 @@ class ProxyConfig:
     tempo_max_spans: int = 20
     compact_dashboard: bool = False
     dashboard_max_chars: int = 8000
+    max_tool_chars: int = 48000
     strip_think: bool = True
     extract_inline_tool_calls: bool = True
     trajectory_log_path: str | None = None
     model_override: str | None = None
+    temperature_override: float | None = None
     timeout_seconds: float = 600.0
     max_concurrent_upstream: int = 1
     host: str = "0.0.0.0"
@@ -77,6 +87,7 @@ class ProxyConfig:
             compact_prom_ranges=_env_bool("NEUTRINO_COMPACT_PROM", True),
             prom_max_points=int(os.getenv("NEUTRINO_PROM_MAX_POINTS", "20")),
             prom_max_sample=int(os.getenv("NEUTRINO_PROM_MAX_SAMPLE", "12")),
+            compact_tempo_metrics=_env_bool("NEUTRINO_COMPACT_TEMPO_METRICS", True),
             compact_loki=_env_bool("NEUTRINO_COMPACT_LOKI", False),
             loki_max_lines=int(os.getenv("NEUTRINO_LOKI_MAX_LINES", "24")),
             loki_max_chars=int(os.getenv("NEUTRINO_LOKI_MAX_CHARS", "6000")),
@@ -84,10 +95,12 @@ class ProxyConfig:
             tempo_max_spans=int(os.getenv("NEUTRINO_TEMPO_MAX_SPANS", "20")),
             compact_dashboard=_env_bool("NEUTRINO_COMPACT_DASHBOARD", False),
             dashboard_max_chars=int(os.getenv("NEUTRINO_DASHBOARD_MAX_CHARS", "8000")),
+            max_tool_chars=int(os.getenv("NEUTRINO_MAX_TOOL_CHARS", "48000")),
             strip_think=_env_bool("NEUTRINO_STRIP_THINK", True),
             extract_inline_tool_calls=_env_bool("NEUTRINO_EXTRACT_TOOL_CALLS", True),
             trajectory_log_path=os.getenv("NEUTRINO_TRAJECTORY_LOG") or None,
             model_override=os.getenv("NEUTRINO_MODEL_OVERRIDE") or None,
+            temperature_override=_env_opt_float("NEUTRINO_TEMPERATURE_OVERRIDE"),
             timeout_seconds=float(os.getenv("NEUTRINO_TIMEOUT", "600.0")),
             max_concurrent_upstream=max(1, int(os.getenv("NEUTRINO_MAX_CONCURRENT_UPSTREAM", "1"))),
             host=os.getenv("NEUTRINO_PROXY_HOST", "0.0.0.0"),
@@ -875,12 +888,186 @@ def compact_dashboard_tool_content(content: str, *, max_chars: int = 8000) -> st
     return json.dumps(out, separators=(",", ":"), ensure_ascii=False)
 
 
+def _summarize_timeseries_points(
+    vals: list[Any],
+    *,
+    max_points: int,
+    max_sample: int,
+) -> dict[str, Any] | None:
+    """Summarize [ts, val] tuples or Tempo {"timestampMs": ..., "value": ...} dicts."""
+    if not isinstance(vals, list) or len(vals) <= max_points:
+        return None
+
+    parsed_pts: list[tuple[Any, Any, Any]] = []  # (ts, raw_v, original_pt)
+    for pt in vals:
+        if isinstance(pt, list) and len(pt) == 2:
+            parsed_pts.append((pt[0], pt[1], pt))
+        elif isinstance(pt, dict):
+            ts = pt.get("timestampMs", pt.get("timestamp", pt.get("ts")))
+            if ts is not None:
+                # Proto3 JSON omits default zero values (e.g. {"timestampMs": "..."} => 0.0).
+                parsed_pts.append((ts, pt.get("value", 0.0), pt))
+            else:
+                return None
+        else:
+            return None
+
+    finite_points: list[tuple[int, float]] = []
+    nz_indices: list[int] = []
+    for idx, (_ts, raw_v, _orig) in enumerate(parsed_pts):
+        fv = _parse_prom_float(raw_v)
+        if fv is None:
+            continue
+        finite_points.append((idx, fv))
+        if fv != 0.0:
+            nz_indices.append(idx)
+
+    if finite_points:
+        min_idx, min_val = min(finite_points, key=lambda p: p[1])
+        max_idx, max_val = max(finite_points, key=lambda p: p[1])
+        min_ts = parsed_pts[min_idx][0]
+        max_ts = parsed_pts[max_idx][0]
+        avg_val: float | None = round(sum(v for _, v in finite_points) / len(finite_points), 6)
+    else:
+        min_idx = 0
+        max_idx = 0
+        min_val = None
+        max_val = None
+        min_ts = None
+        max_ts = None
+        avg_val = None
+
+    last_val = _parse_prom_float(parsed_pts[-1][1])
+
+    must_keep = [0, max_idx, len(parsed_pts) - 1]
+    chosen: set[int] = set()
+    for idx in must_keep:
+        if len(chosen) < max(1, max_sample):
+            chosen.add(idx)
+
+    remaining_slots = max_sample - len(chosen)
+    if remaining_slots > 0 and nz_indices:
+        candidates = [i for i in nz_indices if i not in chosen]
+        if len(candidates) <= remaining_slots:
+            chosen.update(candidates)
+        else:
+            step = (len(candidates) - 1) / max(1, remaining_slots - 1) if remaining_slots > 1 else 0
+            for k in range(remaining_slots):
+                pos = int(round(k * step))
+                chosen.add(candidates[min(pos, len(candidates) - 1)])
+
+    sample = [parsed_pts[i][2] for i in sorted(chosen)]
+    return {
+        "n": len(parsed_pts),
+        "start": parsed_pts[0][0],
+        "end": parsed_pts[-1][0],
+        "last": last_val,
+        "min": min_val,
+        "min_ts": min_ts,
+        "max": max_val,
+        "max_ts": max_ts,
+        "avg": avg_val,
+        "nonzero_n": len(nz_indices),
+        "sample": sample,
+    }
+
+
+def compact_tempo_metrics_tool_content(
+    content: str,
+    *,
+    max_points: int = 20,
+    max_sample: int = 12,
+) -> str:
+    """Deterministically compact Tempo ``query_tempo_metrics`` ``series[].samples[]`` arrays.
+
+    Preserves the EXACT native JSON envelope (``{"series": [...], "metrics": ..., ...}``)
+    and all non-sample series fields (e.g. ``labels``). Strictly idempotent (KV-cache-safe).
+    """
+    if not isinstance(content, str) or '"series"' not in content:
+        return content
+    if not content.lstrip().startswith("{"):
+        return content
+
+    try:
+        obj = json.loads(content)
+    except ValueError:
+        return content
+    if not isinstance(obj, dict) or not isinstance(obj.get("series"), list):
+        return content
+
+    out_series: list[Any] = []
+    changed = False
+    for ser in obj["series"]:
+        if not isinstance(ser, dict):
+            out_series.append(ser)
+            continue
+        arr_key: str | None = None
+        if isinstance(ser.get("samples"), list) and len(ser["samples"]) > max_points:
+            arr_key = "samples"
+        elif isinstance(ser.get("values"), list) and len(ser["values"]) > max_points:
+            arr_key = "values"
+        if arr_key is None:
+            out_series.append(ser)
+            continue
+        summary = _summarize_timeseries_points(ser[arr_key], max_points=max_points, max_sample=max_sample)
+        if summary is None:
+            out_series.append(ser)
+            continue
+        updated_ser = {k: v for k, v in ser.items() if k != arr_key}
+        updated_ser.update(summary)
+        # Compact oversized Tempo exemplars list (keep first, peak-value, last, and strided up to 8).
+        ex = updated_ser.get("exemplars")
+        if isinstance(ex, list) and len(ex) > 8:
+            ex_keep: set[int] = {0, len(ex) - 1}
+            peak_ex_idx = max(
+                range(len(ex)),
+                key=lambda i: _parse_prom_float(ex[i].get("value", 0.0)) if isinstance(ex[i], dict) and _parse_prom_float(ex[i].get("value", 0.0)) is not None else float("-inf"),
+            )
+            ex_keep.add(peak_ex_idx)
+            rem = 8 - len(ex_keep)
+            if rem > 0:
+                cands = [i for i in range(len(ex)) if i not in ex_keep]
+                step = (len(cands) - 1) / max(1, rem - 1) if rem > 1 else 0
+                for k in range(rem):
+                    ex_keep.add(cands[min(int(round(k * step)), len(cands) - 1)])
+            updated_ser["exemplars_n"] = len(ex)
+            updated_ser["exemplars"] = [ex[i] for i in sorted(ex_keep)]
+        out_series.append(updated_ser)
+        changed = True
+
+    if not changed:
+        return content
+    updated = dict(obj)
+    updated["series"] = out_series
+    return json.dumps(updated, separators=(",", ":"), ensure_ascii=False)
+
+
+def cap_tool_content(content: str, *, max_tool_chars: int = 48000) -> str:
+    """Hard per-tool-message safety cap (head + marker + tail). Strictly idempotent."""
+    if not isinstance(content, str) or max_tool_chars <= 0 or len(content) <= max_tool_chars:
+        return content
+
+    if max_tool_chars >= 44200:
+        head_len = 36000
+        tail_len = 8000
+    else:
+        head_len = int(max_tool_chars * 0.75)
+        tail_len = int(max_tool_chars * 0.16)
+    dropped = len(content) - head_len - tail_len
+    marker = f"\n\n[truncated {dropped} chars to stay within 64k context window]\n\n"
+    if len(marker) + head_len + tail_len > max_tool_chars:
+        head_len = max(0, max_tool_chars - tail_len - len(marker))
+    tail_part = content[-tail_len:] if tail_len > 0 else ""
+    return f"{content[:head_len]}{marker}{tail_part}"
+
+
 def _compact_tool_messages(
     messages: list[dict[str, Any]],
     *,
     compact_prom: bool = True,
     max_points: int = 20,
     max_sample: int = 12,
+    compact_tempo_metrics: bool = True,
     compact_loki: bool = False,
     loki_max_lines: int = 24,
     loki_max_chars: int = 6000,
@@ -888,18 +1075,23 @@ def _compact_tool_messages(
     tempo_max_spans: int = 20,
     compact_dashboard: bool = False,
     dashboard_max_chars: int = 8000,
+    max_tool_chars: int = 48000,
 ) -> list[dict[str, Any]]:
     """Idempotently compact tool outputs across ALL tool messages 0..N (KV-cache-safe)."""
 
     def _apply_all(text: str) -> str:
         if compact_prom:
             text = compact_prometheus_tool_content(text, max_points=max_points, max_sample=max_sample)
+        if compact_tempo_metrics:
+            text = compact_tempo_metrics_tool_content(text, max_points=max_points, max_sample=max_sample)
         if compact_loki:
             text = compact_loki_tool_content(text, max_lines=loki_max_lines, max_chars=loki_max_chars)
         if compact_tempo:
             text = compact_tempo_tool_content(text, max_spans=tempo_max_spans)
         if compact_dashboard:
             text = compact_dashboard_tool_content(text, max_chars=dashboard_max_chars)
+        if max_tool_chars > 0:
+            text = cap_tool_content(text, max_tool_chars=max_tool_chars)
         return text
 
     out = [copy.deepcopy(m) for m in messages]
@@ -973,6 +1165,9 @@ def create_app(
             "rag_enabled": cfg.rag_enabled,
             "kb_chunks": len(rag.chunks),
             "strip_think": cfg.strip_think,
+            "compact_tempo_metrics": cfg.compact_tempo_metrics,
+            "max_tool_chars": cfg.max_tool_chars,
+            "temperature_override": cfg.temperature_override,
             "trajectory_logging": logger is not None,
         }
         if deep:
@@ -1014,12 +1209,20 @@ def create_app(
         rag_chunk_ids: list[str] = []
         error_recovery_triggered = False
 
-        if cfg.compact_prom_ranges or cfg.compact_loki or cfg.compact_tempo or cfg.compact_dashboard:
+        if (
+            cfg.compact_prom_ranges
+            or cfg.compact_tempo_metrics
+            or cfg.compact_loki
+            or cfg.compact_tempo
+            or cfg.compact_dashboard
+            or cfg.max_tool_chars > 0
+        ):
             body["messages"] = _compact_tool_messages(
                 messages,
                 compact_prom=cfg.compact_prom_ranges,
                 max_points=cfg.prom_max_points,
                 max_sample=cfg.prom_max_sample,
+                compact_tempo_metrics=cfg.compact_tempo_metrics,
                 compact_loki=cfg.compact_loki,
                 loki_max_lines=cfg.loki_max_lines,
                 loki_max_chars=cfg.loki_max_chars,
@@ -1027,6 +1230,7 @@ def create_app(
                 tempo_max_spans=cfg.tempo_max_spans,
                 compact_dashboard=cfg.compact_dashboard,
                 dashboard_max_chars=cfg.dashboard_max_chars,
+                max_tool_chars=cfg.max_tool_chars,
             )
 
         if cfg.rag_enabled:
@@ -1044,6 +1248,8 @@ def create_app(
 
         if cfg.model_override:
             body["model"] = cfg.model_override
+        if cfg.temperature_override is not None:
+            body["temperature"] = cfg.temperature_override
 
         headers = _build_upstream_headers(request, cfg)
         upstream_url = f"{cfg.normalized_upstream}/chat/completions"
@@ -1133,6 +1339,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--compact-prom", action=argparse.BooleanOptionalAction, default=_env_bool("NEUTRINO_COMPACT_PROM", True))
     parser.add_argument("--prom-max-points", type=int, default=int(os.getenv("NEUTRINO_PROM_MAX_POINTS", "20")))
     parser.add_argument("--prom-max-sample", type=int, default=int(os.getenv("NEUTRINO_PROM_MAX_SAMPLE", "12")))
+    parser.add_argument("--compact-tempo-metrics", action=argparse.BooleanOptionalAction, default=_env_bool("NEUTRINO_COMPACT_TEMPO_METRICS", True))
     parser.add_argument("--compact-loki", action=argparse.BooleanOptionalAction, default=_env_bool("NEUTRINO_COMPACT_LOKI", False))
     parser.add_argument("--loki-max-lines", type=int, default=int(os.getenv("NEUTRINO_LOKI_MAX_LINES", "24")))
     parser.add_argument("--loki-max-chars", type=int, default=int(os.getenv("NEUTRINO_LOKI_MAX_CHARS", "6000")))
@@ -1140,9 +1347,11 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--tempo-max-spans", type=int, default=int(os.getenv("NEUTRINO_TEMPO_MAX_SPANS", "20")))
     parser.add_argument("--compact-dashboard", action=argparse.BooleanOptionalAction, default=_env_bool("NEUTRINO_COMPACT_DASHBOARD", False))
     parser.add_argument("--dashboard-max-chars", type=int, default=int(os.getenv("NEUTRINO_DASHBOARD_MAX_CHARS", "8000")))
+    parser.add_argument("--max-tool-chars", type=int, default=int(os.getenv("NEUTRINO_MAX_TOOL_CHARS", "48000")))
     parser.add_argument("--strip-think", action=argparse.BooleanOptionalAction, default=_env_bool("NEUTRINO_STRIP_THINK", True))
     parser.add_argument("--log-trajectories", default=os.getenv("NEUTRINO_TRAJECTORY_LOG") or None)
     parser.add_argument("--model-override", default=os.getenv("NEUTRINO_MODEL_OVERRIDE") or None)
+    parser.add_argument("--temperature-override", type=float, default=_env_opt_float("NEUTRINO_TEMPERATURE_OVERRIDE"))
     parser.add_argument("--timeout", type=float, default=float(os.getenv("NEUTRINO_TIMEOUT", "600.0")))
     parser.add_argument("--max-concurrent-upstream", type=int, default=int(os.getenv("NEUTRINO_MAX_CONCURRENT_UPSTREAM", "1")))
     args = parser.parse_args(argv)
@@ -1156,6 +1365,7 @@ def main(argv: list[str] | None = None) -> None:
         compact_prom_ranges=args.compact_prom,
         prom_max_points=args.prom_max_points,
         prom_max_sample=args.prom_max_sample,
+        compact_tempo_metrics=args.compact_tempo_metrics,
         compact_loki=args.compact_loki,
         loki_max_lines=args.loki_max_lines,
         loki_max_chars=args.loki_max_chars,
@@ -1163,9 +1373,11 @@ def main(argv: list[str] | None = None) -> None:
         tempo_max_spans=args.tempo_max_spans,
         compact_dashboard=args.compact_dashboard,
         dashboard_max_chars=args.dashboard_max_chars,
+        max_tool_chars=args.max_tool_chars,
         strip_think=args.strip_think,
         trajectory_log_path=args.log_trajectories,
         model_override=args.model_override,
+        temperature_override=args.temperature_override,
         timeout_seconds=args.timeout,
         max_concurrent_upstream=max(1, args.max_concurrent_upstream),
         host=args.host,

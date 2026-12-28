@@ -9,9 +9,11 @@ from neutrino_o11y.gateway.normalizer import (
     strip_thinking,
 )
 from neutrino_o11y.gateway.proxy import (
+    cap_tool_content,
     compact_dashboard_tool_content,
     compact_loki_tool_content,
     compact_prometheus_tool_content,
+    compact_tempo_metrics_tool_content,
     compact_tempo_tool_content,
 )
 from neutrino_o11y.gateway.rag import (
@@ -44,9 +46,11 @@ __all__ = [
     "RetrievalResult",
     "TrajectoryLogger",
     "TrajectoryRecord",
+    "cap_tool_content",
     "compact_dashboard_tool_content",
     "compact_loki_tool_content",
     "compact_prometheus_tool_content",
+    "compact_tempo_metrics_tool_content",
     "compact_tempo_tool_content",
     "detect_error_context",
     "detect_tool_message_error",

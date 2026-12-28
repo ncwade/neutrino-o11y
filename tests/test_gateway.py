@@ -22,9 +22,11 @@ from neutrino_o11y.gateway.normalizer import (
 from neutrino_o11y.gateway.proxy import (
     ProxyConfig,
     _compact_tool_messages,
+    cap_tool_content,
     compact_dashboard_tool_content,
     compact_loki_tool_content,
     compact_prometheus_tool_content,
+    compact_tempo_metrics_tool_content,
     compact_tempo_tool_content,
     create_app,
 )
@@ -411,6 +413,9 @@ async def test_proxy_semaphore_serialization_and_rag_disabled() -> None:
     assert cfg.timeout_seconds == 600.0
     assert cfg.max_concurrent_upstream == 1
     assert cfg.compact_prom_ranges is True
+    assert cfg.compact_tempo_metrics is True
+    assert cfg.max_tool_chars == 48000
+    assert cfg.temperature_override is None
     assert cfg.compact_loki is False
     assert cfg.compact_tempo is False
     assert cfg.compact_dashboard is False
@@ -1071,3 +1076,112 @@ def test_all_compactors_preserve_kv_prefix_across_turns() -> None:
     # Every prior message messages[0..len(t1_out)-1] MUST be byte-for-byte identical.
     assert t2_out[: len(t1_out)] == t1_out
     assert json.loads(t2_out[-1]["content"])["_trace_summary"]["root_span"]["duration_ms"] == 8.0
+
+
+def test_compact_tempo_metrics_tool_content_native_math_and_idempotency() -> None:
+    base_ms = 1700000000000
+    samples = [{"timestampMs": str(base_ms + i * 60000), "value": 0} for i in range(290)]
+    samples[5] = {"timestampMs": str(base_ms + 5 * 60000), "value": 12}
+    samples[10] = {"timestampMs": str(base_ms + 10 * 60000)}  # proto3 omitted zero value
+    samples[140] = {"timestampMs": str(base_ms + 140 * 60000), "value": 98.5}
+    samples[289] = {"timestampMs": str(base_ms + 289 * 60000), "value": 4}
+    exemplars = [
+        {"timestampMs": str(base_ms + i * 60000), "value": 98.5 if i == 10 else i, "labels": [{"key": "traceID", "value": {"stringValue": f"tid-{i}"}}]}
+        for i in range(25)
+    ]
+
+    raw = json.dumps(
+        {
+            "series": [
+                {"labels": [{"key": "service", "value": {"stringValue": "edge"}}], "samples": samples, "exemplars": exemplars},
+                {"labels": [{"key": "service", "value": {"stringValue": "api"}}], "samples": samples[:10]},
+            ],
+            "metrics": {"inspectedBytes": "12345", "totalBlocks": 2},
+            "step": "60s",
+        },
+        separators=(",", ":"),
+    )
+    comp = compact_tempo_metrics_tool_content(raw, max_points=20, max_sample=12)
+    assert len(comp) <= len(raw) * 0.25  # >=75% reduction
+    parsed = json.loads(comp)
+    # Exact native JSON envelope preserved (NOT wrapped in _trace_summary).
+    assert "_trace_summary" not in parsed
+    assert parsed["step"] == "60s"
+    assert parsed["metrics"]["totalBlocks"] == 2
+    s0 = parsed["series"][0]
+    assert s0["labels"][0]["key"] == "service"
+    assert "samples" not in s0
+    assert s0["n"] == 290
+    assert s0["start"] == samples[0]["timestampMs"]
+    assert s0["end"] == samples[-1]["timestampMs"]
+    assert s0["last"] == 4.0
+    assert s0["min"] == 0.0
+    assert s0["max"] == 98.5
+    assert s0["max_ts"] == samples[140]["timestampMs"]
+    assert s0["nonzero_n"] == 3
+    assert s0["exemplars_n"] == 25
+    assert len(s0["exemplars"]) == 8
+    assert any(e["value"] == 98.5 for e in s0["exemplars"])
+    assert len(s0["sample"]) <= 12
+    sample_ts = [p["timestampMs"] for p in s0["sample"]]
+    assert samples[0]["timestampMs"] in sample_ts
+    assert samples[140]["timestampMs"] in sample_ts
+    assert samples[289]["timestampMs"] in sample_ts
+    # Short series untouched verbatim.
+    assert parsed["series"][1]["samples"] == samples[:10]
+    # Strict idempotency.
+    assert compact_tempo_metrics_tool_content(comp, max_points=20, max_sample=12) == comp
+
+
+def test_cap_tool_content_idempotent_and_noop_below_limit() -> None:
+    short = "a" * 48000
+    assert cap_tool_content(short, max_tool_chars=48000) == short
+
+    big = "H" * 36000 + "M" * 40000 + "T" * 8000
+    capped = cap_tool_content(big, max_tool_chars=48000)
+    assert len(capped) <= 48000
+    assert capped.startswith("H" * 36000)
+    assert capped.endswith("T" * 8000)
+    assert "[truncated 40000 chars to stay within 64k context window]" in capped
+    # Strict idempotency.
+    assert cap_tool_content(capped, max_tool_chars=48000) == capped
+
+
+@pytest.mark.asyncio
+async def test_proxy_temperature_override_and_health(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("NEUTRINO_TEMPERATURE_OVERRIDE", "0.1")
+    monkeypatch.setenv("NEUTRINO_COMPACT_TEMPO_METRICS", "1")
+    monkeypatch.setenv("NEUTRINO_MAX_TOOL_CHARS", "48000")
+    cfg = ProxyConfig.from_env()
+    assert cfg.temperature_override == 0.1
+    assert cfg.compact_tempo_metrics is True
+    assert cfg.max_tool_chars == 48000
+
+    seen_temps: list = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        seen_temps.append(body.get("temperature"))
+        return httpx.Response(
+            200,
+            json={
+                "id": "c-temp",
+                "model": "neutrino-2",
+                "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "ok"}}],
+            },
+        )
+
+    app = create_app(cfg, transport=httpx.MockTransport(handler))
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        h = await client.get("/health")
+        assert h.status_code == 200
+        assert h.json()["temperature_override"] == 0.1
+        assert h.json()["compact_tempo_metrics"] is True
+        assert h.json()["max_tool_chars"] == 48000
+
+        r = await client.post(
+            "/v1/chat/completions",
+            json={"model": "neutrino-2", "temperature": 0.7, "messages": [{"role": "user", "content": "hi"}]},
+        )
+        assert r.status_code == 200
+    assert seen_temps == [0.1]

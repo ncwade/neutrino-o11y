@@ -4,6 +4,32 @@ Local Apple-Silicon observability agent workbench comparing **Neutrino-2** (raw,
 
 Standalone container inspector & `.fadapt` converter tooling is also published separately at **[ncwade/neutrino2-tools](https://github.com/ncwade/neutrino2-tools)**.
 
+## Project Journey & Key Findings
+
+**Goal:** Specialize Fermion Research's **`4.84 GB`** [Neutrino-2](https://www.fermionresearch.com/research/neutrino-2/) (a 26.4B [looped](https://arxiv.org/abs/2502.05171) [Mixture-of-Experts (MoE)](https://en.wikipedia.org/wiki/Mixture_of_experts) model compressed via extreme sub-2-bit [quantization](https://huggingface.co/docs/optimum/concept_guides/quantization)) into a fully offline Apple-Silicon observability agent comparable to Grafana's proprietary cloud model `O11y-1 Flash` (~30.9–55.6 GB).
+
+### 1. Reverse-Engineering the Adapter Format
+- Documented the `FV51MAC1` container format and the `FADAPT01` (`.fadapt`) binary [LoRA](https://arxiv.org/abs/2106.09685) specification ([`mmap`](https://en.wikipedia.org/wiki/Mmap)-loaded, 8 hook points across 24 layers, up to rank 256) in **[ncwade/neutrino2-tools](https://github.com/ncwade/neutrino2-tools)**.
+- Built a differentiable, text-only [MLX](https://github.com/ml-explore/mlx) LoRA trainer targeting the [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) `Inkling-2-Mini` twin so trained adapters (~50 MB) convert directly into `.fadapt` files that snap onto `Neutrino-2` with zero runtime overhead.
+
+### 2. Zero-API-Key Deterministic Evaluation
+- Built a 24-task offline mock-[MCP](https://modelcontextprotocol.io/) suite (`79` checks) and calibrated a local deterministic grader against all 192 official `O11y-1 Flash` trials on live [Docker](https://www.docker.com/) [grafana/o11y-bench](https://github.com/grafana/o11y-bench) v1.1 (`93.2%` trial agreement, `97.4%` rubric agreement, `+0.0009` reward delta).
+- Enforced automated anti-contamination filtering against both our 24-task suite and all 64 `grafana/o11y-bench` task specs so training data never leaks exam prompts or identifiers.
+
+### 3. Prefix-Stable Gateway & Payload Compaction
+- Fixed intra-task [KV cache](https://huggingface.co/docs/transformers/kv_cache) invalidation by moving hybrid [BM25](https://en.wikipedia.org/wiki/Okapi_BM25) [RAG](https://arxiv.org/abs/2005.11401) retrieval out of the system prompt into the first user turn (keeping the ~25.6K tool/system prefix byte-identical across all turns and tasks).
+- Added [idempotent](https://en.wikipedia.org/wiki/Idempotence) time-series compactors for [Prometheus](https://prometheus.io/) (`-88.5%` chars) and [Tempo](https://grafana.com/oss/tempo/) metrics (`-92.5%` chars, fixing `77,602 > 65,536` token overflows on `list-services-traces`), plus a `48,000`-char per-tool safety cap.
+- **Impact:** **`~3×` faster** live Docker trials (`361s → 122–135s` avg) and **zero** context-overflow crashes.
+
+### 4. Four Adaptation & Architecture Experiments
+- **Supervised Fine-Tuning ([SFT](https://huggingface.co/docs/trl/sft_trainer), `v1`–`v5`):** Curated external [PromQL](https://prometheus.io/docs/prometheus/latest/querying/basics/), [LogQL](https://grafana.com/docs/loki/latest/query/), [TraceQL](https://grafana.com/docs/tempo/latest/traceql/), and Grafana dashboard datasets trained with [AdamW](https://arxiv.org/abs/1711.05101) weight decay. *Key lesson:* higher LoRA rank (`r=128`, ~200 MB) overfit and over-steered live runs until rescued with zero retraining by lowering the inference scale (`0.50 → 0.20`).
+- **Zero-Retraining Adapter Merging (`fadapt_tool.py merge`):** Implemented exact rank concatenation, thin-QR [SVD](https://en.wikipedia.org/wiki/Singular_value_decomposition), [TIES-Merging](https://arxiv.org/abs/2306.01708), norm-matched rescaling, and collinear [WiSE-FT](https://arxiv.org/abs/2109.01903)/[WARP](https://arxiv.org/abs/2406.10200) interpolation (`>99.99%` [Frobenius energy](https://en.wikipedia.org/wiki/Matrix_norm#Frobenius_norm) retained at `r=32`). Useful for blending complementary strengths, though orthogonal merges suffered norm attenuation and did not surpass the best single checkpoint.
+- **Iterative On-Policy [RFT](https://arxiv.org/abs/2308.01825) + [DPO](https://arxiv.org/abs/2305.18290) (`v6`–`v9`):** Built a 400-task zero-contamination procedural mock-MCP simulator (covering `$__range` dashboard extensions, truncated-log LogQL traps, [OpenTelemetry (OTLP)](https://opentelemetry.io/docs/specs/otlp/) nanosecond traces, PromQL, and multi-signal [RCA](https://en.wikipedia.org/wiki/Root_cause_analysis)), collecting Apache-2.0 `Inkling-2-Mini` rollouts and training length-normalized DPO + SFT up to `max_seq=4096`. Under multi-trial [`k=3`](https://arxiv.org/abs/2406.12045) evaluation (`54` trials/model), **`v9-rft-dpo` (`49.98 MB` adapter, `4.89 GB` total)** became the **#1 local champion**: **`0.7979` Mean Reward (`+0.1001` vs. SFT `v3`), `54.9%` `Pass@1`, `33.3%` `Pass^3`, `0` exceptions**, led by `grafana_api` (`1.000`), `loki_query` (`0.866`), and `tempo_query` (`0.847`).
+- **Matched-Footprint Architecture Showdown (`Qwen3-8B-4bit`):** Added exact KV prefix caching to `serve_mlx.py` (`92.6–92.9%` token cache hit rate) and tested both zero-shot (`4.62 GB`) and LoRA fine-tuned (`4.84 GB`) dense 4-bit `Qwen3-8B` through the exact same gateway, KB, and corpus. It topped out at `18.8%` `Pass@1` / `0.2030` Mean Reward (`13` timeouts), confirming **`Neutrino-2`'s compressed 26.4B looped MoE outperforms a matched-footprint dense 8B model by `+36.1 pp` `Pass@1` and `+0.5949` Mean Reward at `2.1×` speed**.
+
+### Honest Verdict vs. `O11y-1 Flash`
+At **`6–11×` smaller footprint** (`4.89 GB` local vs. `30.9–55.6 GB` cloud), **`Neutrino-2 + v9-rft-dpo`** achieves **`~82%` of `O11y-1 Flash`'s Mean Reward (`0.7979` vs. `0.9773`)** and matches it on `grafana_api` (`100%`), with `v7-rft-dpo` demonstrating **`77.8%` `Pass@3`** capability. It is a strong offline query and triage assistant — while still trailing on strict 3/3 consistency (`33.3%` vs. `83.3%` `Pass^3`), multi-panel dashboard JSON authoring (`0.576`), and complex multi-signal RCA (`45.5%` vs. `90.9%` on all 11 live investigations).
+
 ## Headline Benchmark Results (Apple M3 Pro, 36 GB RAM, macOS 27.2.1)
 
 ### Waves 14–15 — Multi-Trial `k=3` Live Docker `grafana/o11y-bench` v1.1 (54 Trials / Model)

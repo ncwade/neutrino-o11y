@@ -257,6 +257,18 @@
       "intra_task_kv_resets": 0,
       "proxy_5xx": 0,
       "harbor_exceptions": 2
+    },
+    "qwen3_8b_4bit_base_gw15a_s18": {
+      "total_runtime_s": 3852,
+      "avg_trial_wall_s": 214.0,
+      "speedup_vs_baseline": 1.69,
+      "requests_ok": "209/209",
+      "requests_cached": "202/202",
+      "token_cache_hit_rate": 0.929,
+      "max_prompt_tokens": 31605,
+      "ctx_overflows": 0,
+      "proxy_5xx": 0,
+      "harbor_exceptions": 8
     }
   },
   "official_o11y1_flash_reference": {

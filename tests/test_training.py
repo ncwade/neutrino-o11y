@@ -862,6 +862,62 @@ def test_wave15_max_seq_probe_and_dashboard_train_priority() -> None:
     assert counts == {"dashboard_extend": 1, "logql_aggregate": 1}
 
 
+def test_serve_mlx_kv_prefix_cache_planning_and_reporting() -> None:
+    from neutrino_o11y.training.serve_mlx import longest_common_prefix_len, plan_prefix_cache_step
+
+    # Exact LCP
+    assert longest_common_prefix_len([1, 2, 3, 4], [1, 2, 3, 9, 10]) == 3
+    assert longest_common_prefix_len([], [1, 2]) == 0
+
+    # Pure append -> reuse all cached tokens, trim 0
+    assert plan_prefix_cache_step([1, 2, 3], [1, 2, 3, 4, 5], can_trim=True) == (3, 0)
+    # Identical prompt -> leave at least 1 token to feed
+    assert plan_prefix_cache_step([1, 2, 3], [1, 2, 3], can_trim=True) == (2, 1)
+    # Diverged suffix w/ trim allowed -> trim exact delta
+    assert plan_prefix_cache_step([1, 2, 3, 4, 5], [1, 2, 3, 9, 10], can_trim=True) == (3, 2)
+    # Diverged suffix w/ trim disallowed -> full reset
+    assert plan_prefix_cache_step([1, 2, 3, 4, 5], [1, 2, 3, 9, 10], can_trim=False) == (0, 0)
+    # No shared prefix -> full reset
+    assert plan_prefix_cache_step([1, 2], [9, 8, 7], can_trim=True) == (0, 0)
+
+    # Verify cached_tokens reported in usage.prompt_tokens_details and timings + context_length_exceeded -> 400
+    class CachedFakeBackend:
+        model_id = "qwen3-8b-test"
+        model_path = "fake"
+        kv_prefix_cache = True
+        _model = object()
+        _cached_tokens = [1, 2, 3, 4]
+        _max_position_embeddings = 40960
+        _lock = None
+
+        def generate_sync(self, messages, tools, max_tokens, temperature, top_p):
+            if any(m.get("content") == "OVERFLOW" for m in messages):
+                raise ValueError("context_length_exceeded: prompt length 50000 >= 40960")
+            return {
+                "raw_output": '<tool_call>{"name":"query_prometheus","arguments":{"expr":"up"}}</tool_call>',
+                "prompt_tokens": 120,
+                "cached_tokens": 96,
+                "completion_tokens": 14,
+                "elapsed_seconds": 0.2,
+            }
+
+    client = TestClient(create_app(CachedFakeBackend()))
+    h = client.get("/health").json()
+    assert h["kv_prefix_cache"] is True
+    assert h["max_position_embeddings"] == 40960
+
+    r = client.post("/v1/chat/completions", json={"messages": [{"role": "user", "content": "hi"}]})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["usage"]["prompt_tokens_details"]["cached_tokens"] == 96
+    assert body["timings"]["cached_tokens"] == 96
+
+    r_err = client.post("/v1/chat/completions", json={"messages": [{"role": "user", "content": "OVERFLOW"}]})
+    assert r_err.status_code == 400
+    assert r_err.json()["error"]["code"] == "context_length_exceeded"
+
+
+
 
 
 

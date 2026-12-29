@@ -185,6 +185,38 @@ def normalize_messages_for_template(messages: list[dict[str, Any]]) -> list[dict
     return out
 
 
+def longest_common_prefix_len(a: list[int], b: list[int]) -> int:
+    """Return length of the longest common token prefix between `a` and `b`."""
+    lim = min(len(a), len(b))
+    i = 0
+    while i < lim and a[i] == b[i]:
+        i += 1
+    return i
+
+
+def plan_prefix_cache_step(
+    cached_tokens: list[int],
+    prompt_ids: list[int],
+    can_trim: bool = True,
+) -> tuple[int, int]:
+    """Compute `(lcp_reuse, trim_count)` for exact KV prefix caching.
+
+    Always leaves at least 1 token of `prompt_ids` to feed into `stream_generate`
+    so logits for the next generated token are produced cleanly.
+    """
+    if not cached_tokens or len(prompt_ids) <= 1:
+        return 0, 0
+    raw_lcp = longest_common_prefix_len(cached_tokens, prompt_ids)
+    lcp = min(raw_lcp, len(prompt_ids) - 1)
+    if lcp <= 0:
+        return 0, 0
+    if lcp == len(cached_tokens):
+        return lcp, 0
+    if can_trim:
+        return lcp, len(cached_tokens) - lcp
+    return 0, 0
+
+
 class ChatCompletionRequest(BaseModel):
     model_config = ConfigDict(extra="allow")
 
@@ -192,14 +224,14 @@ class ChatCompletionRequest(BaseModel):
     messages: list[dict[str, Any]]
     tools: list[dict[str, Any]] | None = None
     tool_choice: Any = None
-    max_tokens: int = Field(default=1024, ge=1, le=8192)
+    max_tokens: int = Field(default=1024, ge=1, le=16384)
     temperature: float = Field(default=0.0, ge=0.0, le=2.0)
     top_p: float = Field(default=0.95, gt=0.0, le=1.0)
     stream: bool = False
 
 
 class MLXBackend:
-    """Lazy-loading wrapper around mlx_lm.load + mlx_lm.generate."""
+    """Lazy-loading wrapper around mlx_lm with exact KV prefix caching."""
 
     def __init__(
         self,
@@ -207,13 +239,18 @@ class MLXBackend:
         adapter_path: str | None = None,
         model_id: str | None = None,
         enable_thinking: bool = False,
+        kv_prefix_cache: bool = True,
     ) -> None:
         self.model_path = model_path
         self.adapter_path = adapter_path
         self.model_id = model_id or model_path
         self.enable_thinking = enable_thinking
+        self.kv_prefix_cache = kv_prefix_cache
         self._model: Any = None
         self._tokenizer: Any = None
+        self._prompt_cache: Any = None
+        self._cached_tokens: list[int] = []
+        self._max_position_embeddings: int | None = None
         self._lock = asyncio.Lock()
 
     def load(self) -> None:
@@ -225,6 +262,19 @@ class MLXBackend:
             self._model, self._tokenizer = mlx_load(self.model_path, adapter_path=self.adapter_path)
         else:
             self._model, self._tokenizer = mlx_load(self.model_path)
+
+        args = getattr(self._model, "args", None)
+        max_pos = getattr(args, "max_position_embeddings", None)
+        if isinstance(max_pos, int) and max_pos > 0:
+            self._max_position_embeddings = max_pos
+        else:
+            self._max_position_embeddings = None
+        self.reset_cache()
+
+    def reset_cache(self) -> None:
+        """Clear the retained KV prefix cache."""
+        self._prompt_cache = None
+        self._cached_tokens = []
 
     def render_prompt(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None) -> str:
         norm_msgs = normalize_messages_for_template(messages)
@@ -249,27 +299,77 @@ class MLXBackend:
         top_p: float,
     ) -> dict[str, Any]:
         self.load()
-        from mlx_lm import generate as mlx_generate
+        from mlx_lm import stream_generate
+        from mlx_lm.models.cache import can_trim_prompt_cache, make_prompt_cache, trim_prompt_cache
         from mlx_lm.sample_utils import make_sampler
 
         prompt = self.render_prompt(messages, tools)
-        prompt_tokens = len(self._tokenizer.encode(prompt))
+        prompt_ids = list(self._tokenizer.encode(prompt, add_special_tokens=False))
+        prompt_tokens = len(prompt_ids)
+
+        eff_max_tokens = int(max_tokens)
+        if self._max_position_embeddings is not None:
+            if prompt_tokens >= self._max_position_embeddings:
+                raise ValueError(
+                    f"context_length_exceeded: prompt length {prompt_tokens} >= max_position_embeddings {self._max_position_embeddings}"
+                )
+            eff_max_tokens = min(eff_max_tokens, max(1, self._max_position_embeddings - prompt_tokens))
+
         sampler = make_sampler(temp=temperature, top_p=top_p)
 
+        lcp = 0
+        if self.kv_prefix_cache:
+            can_trim = (self._prompt_cache is not None) and bool(can_trim_prompt_cache(self._prompt_cache))
+            lcp, trim_n = plan_prefix_cache_step(self._cached_tokens, prompt_ids, can_trim=can_trim)
+            if lcp == 0 or self._prompt_cache is None:
+                self._prompt_cache = make_prompt_cache(self._model)
+                lcp = 0
+            elif trim_n > 0:
+                trim_prompt_cache(self._prompt_cache, trim_n)
+            feed_ids = prompt_ids[lcp:]
+            cache_arg = self._prompt_cache
+        else:
+            feed_ids = prompt_ids
+            cache_arg = None
+
         t0 = time.monotonic()
-        raw_output = mlx_generate(
-            self._model,
-            self._tokenizer,
-            prompt=prompt,
-            max_tokens=max_tokens,
-            sampler=sampler,
-            verbose=False,
-        )
+        chunks: list[str] = []
+        generated_ids: list[int] = []
+        try:
+            for resp in stream_generate(
+                self._model,
+                self._tokenizer,
+                prompt=feed_ids,
+                max_tokens=eff_max_tokens,
+                sampler=sampler,
+                prompt_cache=cache_arg,
+            ):
+                chunks.append(resp.text)
+                tok_id = getattr(resp, "token", None)
+                if tok_id is not None:
+                    generated_ids.append(int(tok_id))
+        except Exception:
+            self.reset_cache()
+            raise
+
         elapsed = time.monotonic() - t0
-        completion_tokens = len(self._tokenizer.encode(raw_output))
+        raw_output = "".join(chunks)
+
+        if self.kv_prefix_cache and self._prompt_cache is not None:
+            # Verify offset parity so retained tokens never drift from actual KV cache length
+            new_tokens = prompt_ids + generated_ids
+            offset = getattr(self._prompt_cache[0], "offset", None) if self._prompt_cache else None
+            if offset is not None and int(offset) != len(new_tokens):
+                # Safe reset rather than serving stale KV state on next turn
+                self.reset_cache()
+            else:
+                self._cached_tokens = new_tokens
+
+        completion_tokens = len(generated_ids) if generated_ids else len(self._tokenizer.encode(raw_output, add_special_tokens=False))
         return {
             "raw_output": raw_output,
             "prompt_tokens": prompt_tokens,
+            "cached_tokens": lcp,
             "completion_tokens": completion_tokens,
             "elapsed_seconds": elapsed,
         }
@@ -285,6 +385,9 @@ def create_app(backend: MLXBackend | Any) -> FastAPI:
             "model": backend.model_id,
             "model_path": getattr(backend, "model_path", backend.model_id),
             "loaded": getattr(backend, "_model", None) is not None,
+            "kv_prefix_cache": bool(getattr(backend, "kv_prefix_cache", False)),
+            "cached_tokens": len(getattr(backend, "_cached_tokens", ()) or ()),
+            "max_position_embeddings": getattr(backend, "_max_position_embeddings", None),
         }
 
     @app.get("/v1/models")
@@ -306,24 +409,33 @@ def create_app(backend: MLXBackend | Any) -> FastAPI:
         if req.stream:
             raise HTTPException(status_code=400, detail="Streaming is not supported by this benchmark server.")
         lock = getattr(backend, "_lock", None)
-        if lock is not None:
-            async with lock:
-                gen = await asyncio.to_thread(
-                    backend.generate_sync,
+        try:
+            if lock is not None:
+                async with lock:
+                    gen = await asyncio.to_thread(
+                        backend.generate_sync,
+                        req.messages,
+                        req.tools,
+                        req.max_tokens,
+                        req.temperature,
+                        req.top_p,
+                    )
+            else:
+                gen = backend.generate_sync(
                     req.messages,
                     req.tools,
                     req.max_tokens,
                     req.temperature,
                     req.top_p,
                 )
-        else:
-            gen = backend.generate_sync(
-                req.messages,
-                req.tools,
-                req.max_tokens,
-                req.temperature,
-                req.top_p,
-            )
+        except ValueError as exc:
+            msg = str(exc)
+            if "context_length_exceeded" in msg:
+                return JSONResponse(
+                    status_code=400,
+                    content={"error": {"message": msg, "type": "invalid_request_error", "code": "context_length_exceeded"}},
+                )
+            raise HTTPException(status_code=400, detail=msg) from exc
 
         content, tool_calls = parse_model_output(gen["raw_output"])
         message: dict[str, Any] = {"role": "assistant", "content": content or ("" if not tool_calls else None)}
@@ -333,6 +445,7 @@ def create_app(backend: MLXBackend | Any) -> FastAPI:
             finish_reason = "tool_calls"
 
         prompt_toks = int(gen["prompt_tokens"])
+        cached_toks = int(gen.get("cached_tokens", 0))
         comp_toks = int(gen["completion_tokens"])
         elapsed = float(gen.get("elapsed_seconds", 0.0))
 
@@ -352,10 +465,14 @@ def create_app(backend: MLXBackend | Any) -> FastAPI:
                 "prompt_tokens": prompt_toks,
                 "completion_tokens": comp_toks,
                 "total_tokens": prompt_toks + comp_toks,
+                "prompt_tokens_details": {
+                    "cached_tokens": cached_toks,
+                },
             },
             "timings": {
                 "elapsed_seconds": round(elapsed, 4),
                 "tokens_per_second": round(comp_toks / max(elapsed, 1e-6), 2),
+                "cached_tokens": cached_toks,
             },
         }
         return JSONResponse(payload)

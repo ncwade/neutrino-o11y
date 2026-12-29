@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import json
 import re
 import time
@@ -251,17 +252,24 @@ class MLXBackend:
         self._prompt_cache: Any = None
         self._cached_tokens: list[int] = []
         self._max_position_embeddings: int | None = None
+        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mlx-worker")
         self._lock = asyncio.Lock()
+
+    def run_on_worker(self, fn: Any, *args: Any) -> Any:
+        """Execute MLX work synchronously on the dedicated single worker thread."""
+        return self._executor.submit(fn, *args).result()
 
     def load(self) -> None:
         if self._model is not None:
             return
+        import mlx.core as mx
         from mlx_lm import load as mlx_load
 
         if self.adapter_path:
             self._model, self._tokenizer = mlx_load(self.model_path, adapter_path=self.adapter_path)
         else:
             self._model, self._tokenizer = mlx_load(self.model_path)
+        mx.eval(self._model.parameters())
 
         args = getattr(self._model, "args", None)
         max_pos = getattr(args, "max_position_embeddings", None)
@@ -409,17 +417,30 @@ def create_app(backend: MLXBackend | Any) -> FastAPI:
         if req.stream:
             raise HTTPException(status_code=400, detail="Streaming is not supported by this benchmark server.")
         lock = getattr(backend, "_lock", None)
+        executor = getattr(backend, "_executor", None)
         try:
             if lock is not None:
                 async with lock:
-                    gen = await asyncio.to_thread(
-                        backend.generate_sync,
-                        req.messages,
-                        req.tools,
-                        req.max_tokens,
-                        req.temperature,
-                        req.top_p,
-                    )
+                    if executor is not None:
+                        loop = asyncio.get_running_loop()
+                        gen = await loop.run_in_executor(
+                            executor,
+                            backend.generate_sync,
+                            req.messages,
+                            req.tools,
+                            req.max_tokens,
+                            req.temperature,
+                            req.top_p,
+                        )
+                    else:
+                        gen = await asyncio.to_thread(
+                            backend.generate_sync,
+                            req.messages,
+                            req.tools,
+                            req.max_tokens,
+                            req.temperature,
+                            req.top_p,
+                        )
             else:
                 gen = backend.generate_sync(
                     req.messages,
@@ -500,7 +521,7 @@ def main(argv: list[str] | None = None) -> int:
         enable_thinking=args.enable_thinking,
     )
     if args.preload:
-        backend.load()
+        backend.run_on_worker(backend.load)
     app = create_app(backend)
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")
     return 0

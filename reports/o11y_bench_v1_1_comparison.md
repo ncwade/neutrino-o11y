@@ -25,6 +25,7 @@
 | **Neutrino-2 + v6-rft-dpo s=0.50 (4.84 GB + 50 MB)** | 18 | 18 | 44.4% (8/18) | 44.4% (8/18, k=1) | 0.6138 | 77.8% |
 | **Neutrino-2 + v3-r32 s=0.50 + Upgraded GW/KB (4.84 GB + 50 MB)** | 18 | 18 | 38.9% (7/18) | 38.9% (7/18, k=1) | 0.5986 | 83.3% |
 | **Qwen3-8B-4bit (base) + GW15A (4.62 GB)** | 18 | 18 | 18.8% (3/16, *2 err*) | 16.7% (3/18, k=1) | 0.2488 | 72.2% |
+| **Qwen3-8B-4bit-o11y + GW15A (4.84 GB)** | 18 | 18 | 18.8% (3/16, *2 err*) | 16.7% (3/18, k=1) | 0.2030 | 72.2% |
 
 ## Category Breakdown (Pass^k / Mean Reward)
 
@@ -83,3 +84,10 @@
 
 - **`compact_tempo_metrics=True` (`-92.5%` on `query_tempo_metrics`) + `max_tool_chars=48000`** eliminated `ContextWindowExceededError` across all `126` Wave 15 live Docker trials.
 - **`v9-rft-dpo s=0.25 + GW15A` (`49.98 MB`, `k=3`, `54t`, default temp)**: **`0.7979` Mean Reward (#1 all-time `k=3`, `+0.1001` vs `v3`, `+0.0384` vs `v7`), `54.9%` Pass@1 (`28/51`, #1!), `33.3%` Pass^3 (`6/18`, tied #1!), `0` Harbor exceptions (`list-services-traces 3/3 [1.0]`), `loki_query 0.866 (33.3% Pass^3)`, `tempo_query 0.847`**. Full breakdown in [reports/o11y_bench_v1_1_k3_comparison.md](o11y_bench_v1_1_k3_comparison.md).
+
+## Wave 16 — Matched-Footprint Showdown: `Qwen3-8B-4bit` (`4.62–4.84 GB`) vs `Neutrino-2` (`4.84–4.89 GB`)
+
+- **`serve_mlx.py` KV prefix caching** (pinned single-thread `mlx-worker` executor): achieved **`202/202` (`92.9%` tok)** on base and **`264/264` (`92.6%` tok)** on fine-tuned, **`0` ctx overflows @ `40,960`**, **`0` HTTP 400/5xx**, **`0` MLX errors**.
+- **`Qwen3-8B-4bit` (base, `4.62 GB`)**: Local 24t **`33.3% (8/24), 41/79 checks, 15.20s, 21.4 tok/s`**; Live 18t **`18.8% (3/16), 0.2488 Mean Reward, 72.2% Det Checks, 8 AgentTimeoutError, 214.0s/t`**.
+- **`Qwen3-8B-4bit-o11y` (ft, `4.84 GB`, `7,522` ex, `val_loss: 0.581 → 0.339 [-41.7%]`)**: Local 24t **`33.3% (8/24), 44/79 checks, traceql 25%→100%, err_rec 13.3% (4/30), 22.21s, 17.8 tok/s`**; Live 18t **`18.8% (3/16), 0.2030 Mean Reward, 72.2% Det Checks, 13 exc (12 timeouts + 1 non-zero exit), 275.3s/t`**. (`k=3` gate `<55% / <0.78` did not trigger.)
+- **Verdict at ~4.8 GB**: **`Neutrino-2 v9-rft-dpo s=0.25 + GW15A` (`4.89 GB`, `k=3`: `54.9%`, `0.7979`, `0` exc, `129.2s/t`)** crushed Apache-2.0 `Qwen3-8B-4bit` (both base and LoRA) by **`+36.1 pp` Pass@1, `+0.5949` Mean Reward, `2.1×` faster wall-clock, and `0` vs `13` exceptions**!

@@ -168,6 +168,13 @@ All raw JSON reports and Markdown summaries are saved under `reports/` (local `.
 - **24-task local screen (`RAG=off`, `--ctx 32k`, `--max-tokens 2048`)**: **`v9-rft-dpo s=0.25`** won decisively: **`79.2% (19/24)`, `72/79 (91.1%)`, `100%` err_rec (`11/11`), `100%` TraceQL/RCA/Err, `24.10s`, `4.92 steps`, `26.8 tok/s`** *(vs `s035`: `70.8%`, `67/79`; `s050`: `70.8%`, `69/79`)*.
 - **Live `o11y-bench` v1.1 `k=3` (`54t`, `GW15A`, default temp)**: **`v9-rft-dpo s=0.25 + GW15A` = NEW ALL-TIME `k=3` CHAMPION**: **`0.7979` Mean Reward (`+0.1001` vs `v3`, `+0.0384` vs `v7`), `54.9%` Pass@1 (`28/51`), `33.3%` Pass^3 (`6/18`), `0` Harbor exceptions (`list-services-traces 3/3 [1.0]`), `603/603` cached, `0` 5xx, `loki_query 0.866 (33.3% Pass^3)`, `tempo_query 0.847`**.
 
+## Wave 16 — Matched-Footprint Showdown: `Qwen3-8B-4bit` (`4.62–4.84 GB`) vs `Neutrino-2 v9` (`4.89 GB`)
+
+- **`serve_mlx.py` KV prefix caching**: pinned single-thread `mlx-worker` executor achieved **`92.9%`** (base, `202/202` steps) and **`92.6%`** (ft, `264/264` steps) token cache hit rates with **`0` ctx overflows @ `40,960`**, **`0` HTTP 400/5xx**, and **`0` MLX errors**.
+- **`Qwen3-8B-4bit` (base, `4.62 GB`)**: Local 24t **`33.3% (8/24), 41/79 checks, 15.20s, 21.4 tok/s`**; Live 18t **`18.8% (3/16), 0.2488 Mean Reward, 8 timeouts, 214.0s/t`**.
+- **`Qwen3-8B-4bit-o11y` (ft, `4.84 GB`, `7,522` ex, `val_loss: 0.581 → 0.339 [-41.7%]`)**: Local 24t **`33.3% (8/24), 44/79 checks, traceql 25%→100%, 22.21s, 17.8 tok/s`**; Live 18t **`18.8% (3/16), 0.2030 Mean Reward, 13 exc, 275.3s/t`** (`k=3` showdown gate not triggered).
+- **Conclusion**: At dead-even **~4.8 GB**, **`Neutrino-2 v9-rft-dpo s=0.25 + GW15A` (`4.89 GB`, `k=3`: `54.9%`, `0.7979`, `0` exc, `129.2s/t`)** outperformed `Qwen3-8B-4bit-o11y` by **`+36.1 pp` Pass@1, `+0.5949` Mean Reward, `2.1×` speed, and `0` vs `13` exceptions**.
+
 ## Reproduction Commands
 
 ```bash

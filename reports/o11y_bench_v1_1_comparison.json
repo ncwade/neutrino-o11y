@@ -269,6 +269,18 @@
       "ctx_overflows": 0,
       "proxy_5xx": 0,
       "harbor_exceptions": 8
+    },
+    "qwen3_8b_o11y_gw15a_s18": {
+      "total_runtime_s": 4956,
+      "avg_trial_wall_s": 275.3,
+      "speedup_vs_baseline": 1.31,
+      "requests_ok": "326/326",
+      "requests_cached": "264/264",
+      "token_cache_hit_rate": 0.926,
+      "max_prompt_tokens": 27170,
+      "ctx_overflows": 0,
+      "proxy_5xx": 0,
+      "harbor_exceptions": 13
     }
   },
   "official_o11y1_flash_reference": {
@@ -16978,5 +16990,13 @@
     "pass_pow_3": 0.3333,
     "mean_reward": 0.7979,
     "harbor_exceptions": 0
+  },
+  "w16_showdown_summary": {
+    "qwen3_8b_base_local_24t": "33.3% (8/24, 41/79 checks, 15.20s, 21.4 tok/s)",
+    "qwen3_8b_base_live_18t": "18.8% (3/16), 0.2488 Mean Reward, 8 exc, 214.0s/t, 92.9% KV",
+    "qwen3_8b_o11y_local_24t": "33.3% (8/24, 44/79 checks, traceql 100%, 22.21s, 17.8 tok/s)",
+    "qwen3_8b_o11y_live_18t": "18.8% (3/16), 0.2030 Mean Reward, 13 exc, 275.3s/t, 92.6% KV",
+    "k3_gate_triggered": false,
+    "winner_at_matched_4_8gb": "Neutrino-2 v9-rft-dpo s=0.25 + GW15A (4.89 GB, k=3: 54.9% Pass@1, 0.7979 Mean Reward, 0 exc, 129.2s/t)"
   }
 }

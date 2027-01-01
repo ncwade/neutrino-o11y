@@ -1,5 +1,12 @@
 """Text-only Neutrino-2 Observability Gateway."""
 
+from neutrino_o11y.gateway.guardrails import (
+    canonical_tool_signature,
+    check_dashboard_write,
+    check_duplicate_tool_calls,
+    check_grounding,
+    check_loki_truncation,
+)
 from neutrino_o11y.gateway.knowledge_base import DEFAULT_CHUNKS, KnowledgeChunk
 from neutrino_o11y.gateway.normalizer import (
     extract_text_tool_calls,
@@ -47,6 +54,11 @@ __all__ = [
     "TrajectoryLogger",
     "TrajectoryRecord",
     "cap_tool_content",
+    "canonical_tool_signature",
+    "check_dashboard_write",
+    "check_duplicate_tool_calls",
+    "check_grounding",
+    "check_loki_truncation",
     "compact_dashboard_tool_content",
     "compact_loki_tool_content",
     "compact_prometheus_tool_content",

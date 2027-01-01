@@ -22,6 +22,19 @@ import uvicorn
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
+from neutrino_o11y.gateway.guardrails import (
+    DASHBOARD_WRITE_TOOLS,
+    check_dashboard_write,
+    check_duplicate_tool_calls,
+    check_grounding,
+    check_loki_truncation,
+    ensure_tool_call_ids,
+    format_dashboard_feedback,
+    format_deferred_sibling_feedback,
+    format_grounding_feedback,
+    format_loki_truncation_feedback,
+    format_loop_breaker_feedback,
+)
 from neutrino_o11y.gateway.normalizer import normalize_chat_completion
 from neutrino_o11y.gateway.rag import HybridRAGRetriever, inject_rag_context
 from neutrino_o11y.gateway.trajectory import TrajectoryLogger, TrajectoryRecord
@@ -66,6 +79,13 @@ class ProxyConfig:
     max_tool_chars: int = 48000
     strip_think: bool = True
     extract_inline_tool_calls: bool = True
+    guardrails_enabled: bool = False
+    guardrail_dashboard_write: bool = True
+    guardrail_loki_truncation: bool = False
+    guardrail_grounding: bool = True
+    guardrail_grounding_numbers: bool = False
+    guardrail_loop_breaker: bool = True
+    guardrail_max_retries: int = 3
     trajectory_log_path: str | None = None
     model_override: str | None = None
     temperature_override: float | None = None
@@ -98,6 +118,13 @@ class ProxyConfig:
             max_tool_chars=int(os.getenv("NEUTRINO_MAX_TOOL_CHARS", "48000")),
             strip_think=_env_bool("NEUTRINO_STRIP_THINK", True),
             extract_inline_tool_calls=_env_bool("NEUTRINO_EXTRACT_TOOL_CALLS", True),
+            guardrails_enabled=_env_bool("NEUTRINO_GUARDRAILS_ENABLED", False),
+            guardrail_dashboard_write=_env_bool("NEUTRINO_GUARDRAIL_DASHBOARD_WRITE", True),
+            guardrail_loki_truncation=_env_bool("NEUTRINO_GUARDRAIL_LOKI_TRUNCATION", False),
+            guardrail_grounding=_env_bool("NEUTRINO_GUARDRAIL_GROUNDING", True),
+            guardrail_grounding_numbers=_env_bool("NEUTRINO_GUARDRAIL_GROUNDING_NUMBERS", False),
+            guardrail_loop_breaker=_env_bool("NEUTRINO_GUARDRAIL_LOOP_BREAKER", True),
+            guardrail_max_retries=max(0, int(os.getenv("NEUTRINO_GUARDRAIL_MAX_RETRIES", "3"))),
             trajectory_log_path=os.getenv("NEUTRINO_TRAJECTORY_LOG") or None,
             model_override=os.getenv("NEUTRINO_MODEL_OVERRIDE") or None,
             temperature_override=_env_opt_float("NEUTRINO_TEMPERATURE_OVERRIDE"),
@@ -1168,6 +1195,13 @@ def create_app(
             "compact_tempo_metrics": cfg.compact_tempo_metrics,
             "max_tool_chars": cfg.max_tool_chars,
             "temperature_override": cfg.temperature_override,
+            "guardrails_enabled": cfg.guardrails_enabled,
+            "guardrail_dashboard_write": cfg.guardrail_dashboard_write,
+            "guardrail_loki_truncation": cfg.guardrail_loki_truncation,
+            "guardrail_grounding": cfg.guardrail_grounding,
+            "guardrail_grounding_numbers": cfg.guardrail_grounding_numbers,
+            "guardrail_loop_breaker": cfg.guardrail_loop_breaker,
+            "guardrail_max_retries": cfg.guardrail_max_retries,
             "trajectory_logging": logger is not None,
         }
         if deep:
@@ -1256,6 +1290,8 @@ def create_app(
         resp_headers = {
             "X-Neutrino-RAG-Chunks": ",".join(rag_chunk_ids),
             "X-Neutrino-Error-Recovery": "true" if error_recovery_triggered else "false",
+            "X-Neutrino-Guardrails-Triggered": "",
+            "X-Neutrino-Guardrails-Retries": "0",
         }
 
         if body.get("stream"):
@@ -1272,33 +1308,147 @@ def create_app(
             )
 
         t0 = time.perf_counter()
-        try:
-            async with app.state.upstream_sem:
-                upstream_resp = await _client().post(upstream_url, json=body, headers=headers)
-        except httpx.HTTPError as exc:
-            raise HTTPException(status_code=502, detail=f"Upstream unreachable: {exc}") from exc
-        latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        working_messages: list[dict[str, Any]] = list(body["messages"])
+        max_retries = max(0, cfg.guardrail_max_retries) if cfg.guardrails_enabled else 0
+        total_retries = 0
+        per_guard_retries: dict[str, int] = {
+            "dashboard_write": 0,
+            "loop_breaker": 0,
+            "loki_truncation": 0,
+            "grounding": 0,
+        }
+        triggered_guardrails: list[str] = []
 
-        if upstream_resp.status_code >= 400:
+        def _record_guardrail(name: str) -> None:
+            per_guard_retries[name] = per_guard_retries.get(name, 0) + 1
+            if name not in triggered_guardrails:
+                triggered_guardrails.append(name)
+
+        normalized: dict[str, Any] = {}
+        while True:
+            req_body = dict(body)
+            req_body["messages"] = working_messages
             try:
-                err_payload = upstream_resp.json()
-            except ValueError:
-                err_payload = {"error": {"message": upstream_resp.text, "type": "upstream_error"}}
-            return JSONResponse(status_code=upstream_resp.status_code, content=err_payload, headers=resp_headers)
+                async with app.state.upstream_sem:
+                    upstream_resp = await _client().post(upstream_url, json=req_body, headers=headers)
+            except httpx.HTTPError as exc:
+                raise HTTPException(status_code=502, detail=f"Upstream unreachable: {exc}") from exc
 
-        try:
-            raw_payload = upstream_resp.json()
-        except ValueError as exc:
-            raise HTTPException(status_code=502, detail=f"Upstream returned invalid JSON: {exc}") from exc
+            if upstream_resp.status_code >= 400:
+                resp_headers["X-Neutrino-Guardrails-Triggered"] = ",".join(triggered_guardrails)
+                resp_headers["X-Neutrino-Guardrails-Retries"] = str(total_retries)
+                try:
+                    err_payload = upstream_resp.json()
+                except ValueError:
+                    err_payload = {"error": {"message": upstream_resp.text, "type": "upstream_error"}}
+                return JSONResponse(status_code=upstream_resp.status_code, content=err_payload, headers=resp_headers)
 
-        normalized = normalize_chat_completion(
-            raw_payload,
-            strip_think=cfg.strip_think,
-            extract_inline_tool_calls=cfg.extract_inline_tool_calls,
-        )
+            try:
+                raw_payload = upstream_resp.json()
+            except ValueError as exc:
+                raise HTTPException(status_code=502, detail=f"Upstream returned invalid JSON: {exc}") from exc
+
+            normalized = normalize_chat_completion(
+                raw_payload,
+                strip_think=cfg.strip_think,
+                extract_inline_tool_calls=cfg.extract_inline_tool_calls,
+            )
+
+            if not cfg.guardrails_enabled or total_retries >= max_retries:
+                break
+
+            choices = normalized.get("choices") or []
+            assistant_msg = choices[0].get("message") if (choices and isinstance(choices[0], dict)) else None
+            if not isinstance(assistant_msg, dict):
+                break
+
+            tool_calls = assistant_msg.get("tool_calls")
+            if isinstance(tool_calls, list) and tool_calls:
+                blocked_by_dashboard: dict[int, list[str]] = {}
+                if cfg.guardrail_dashboard_write and per_guard_retries["dashboard_write"] < 2:
+                    for idx, tc in enumerate(tool_calls):
+                        if not isinstance(tc, dict):
+                            continue
+                        fn = tc.get("function") or {}
+                        tname = str(fn.get("name") or "")
+                        if tname in DASHBOARD_WRITE_TOOLS:
+                            issues = check_dashboard_write(working_messages, tname, fn.get("arguments"))
+                            if issues:
+                                blocked_by_dashboard[idx] = issues
+
+                blocked_by_loop: list[int] = []
+                if cfg.guardrail_loop_breaker and per_guard_retries["loop_breaker"] < 2:
+                    dup_indices = check_duplicate_tool_calls(working_messages, tool_calls, lookback_turns=2)
+                    blocked_by_loop = [i for i in dup_indices if i not in blocked_by_dashboard]
+
+                if blocked_by_dashboard or blocked_by_loop:
+                    cloned_tcs = ensure_tool_call_ids(tool_calls, prefix=f"guard_{total_retries + 1}")
+                    working_messages.append(
+                        {
+                            "role": "assistant",
+                            "content": assistant_msg.get("content"),
+                            "tool_calls": cloned_tcs,
+                        }
+                    )
+                    for idx, tc in enumerate(cloned_tcs):
+                        fn_name = str((tc.get("function") or {}).get("name") or "")
+                        if idx in blocked_by_dashboard:
+                            fb = format_dashboard_feedback(blocked_by_dashboard[idx])
+                        elif idx in blocked_by_loop:
+                            fb = format_loop_breaker_feedback(fn_name)
+                        else:
+                            fb = format_deferred_sibling_feedback()
+                        working_messages.append(
+                            {
+                                "role": "tool",
+                                "tool_call_id": str(tc["id"]),
+                                "name": fn_name,
+                                "content": fb,
+                            }
+                        )
+                    if blocked_by_dashboard:
+                        _record_guardrail("dashboard_write")
+                    if blocked_by_loop:
+                        _record_guardrail("loop_breaker")
+                    total_retries += 1
+                    continue
+                break
+
+            assistant_text = assistant_msg.get("content")
+            if isinstance(assistant_text, str) and assistant_text.strip():
+                if cfg.guardrail_loki_truncation and per_guard_retries["loki_truncation"] < 1:
+                    trunc_reason = check_loki_truncation(working_messages, assistant_text)
+                    if trunc_reason:
+                        working_messages.append({"role": "assistant", "content": assistant_text})
+                        working_messages.append(
+                            {"role": "user", "content": format_loki_truncation_feedback(trunc_reason)}
+                        )
+                        _record_guardrail("loki_truncation")
+                        total_retries += 1
+                        continue
+
+                if cfg.guardrail_grounding and per_guard_retries["grounding"] < 1:
+                    bad_tids, bad_nums = check_grounding(
+                        working_messages,
+                        assistant_text,
+                        check_numbers=cfg.guardrail_grounding_numbers,
+                    )
+                    if bad_tids or bad_nums:
+                        working_messages.append({"role": "assistant", "content": assistant_text})
+                        working_messages.append(
+                            {"role": "user", "content": format_grounding_feedback(bad_tids, bad_nums)}
+                        )
+                        _record_guardrail("grounding")
+                        total_retries += 1
+                        continue
+            break
+
+        latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        resp_headers["X-Neutrino-Guardrails-Triggered"] = ",".join(triggered_guardrails)
+        resp_headers["X-Neutrino-Guardrails-Retries"] = str(total_retries)
 
         if logger is not None:
-            assistant_msg: dict[str, Any] = {}
+            assistant_msg = {}
             choices = normalized.get("choices") or []
             if choices and isinstance(choices[0], dict):
                 assistant_msg = choices[0].get("message") or {}
@@ -1317,6 +1467,9 @@ def create_app(
                         "latency_ms": latency_ms,
                         "rag_chunks": rag_chunk_ids,
                         "error_recovery_triggered": error_recovery_triggered,
+                        "guardrails_enabled": cfg.guardrails_enabled,
+                        "guardrails_triggered": triggered_guardrails,
+                        "guardrails_retries": total_retries,
                         "total_tokens": usage.get("total_tokens"),
                     },
                 )
@@ -1349,6 +1502,13 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--dashboard-max-chars", type=int, default=int(os.getenv("NEUTRINO_DASHBOARD_MAX_CHARS", "8000")))
     parser.add_argument("--max-tool-chars", type=int, default=int(os.getenv("NEUTRINO_MAX_TOOL_CHARS", "48000")))
     parser.add_argument("--strip-think", action=argparse.BooleanOptionalAction, default=_env_bool("NEUTRINO_STRIP_THINK", True))
+    parser.add_argument("--guardrails", action=argparse.BooleanOptionalAction, default=_env_bool("NEUTRINO_GUARDRAILS_ENABLED", False))
+    parser.add_argument("--guardrail-dashboard-write", action=argparse.BooleanOptionalAction, default=_env_bool("NEUTRINO_GUARDRAIL_DASHBOARD_WRITE", True))
+    parser.add_argument("--guardrail-loki-truncation", action=argparse.BooleanOptionalAction, default=_env_bool("NEUTRINO_GUARDRAIL_LOKI_TRUNCATION", False))
+    parser.add_argument("--guardrail-grounding", action=argparse.BooleanOptionalAction, default=_env_bool("NEUTRINO_GUARDRAIL_GROUNDING", True))
+    parser.add_argument("--guardrail-grounding-numbers", action=argparse.BooleanOptionalAction, default=_env_bool("NEUTRINO_GUARDRAIL_GROUNDING_NUMBERS", False))
+    parser.add_argument("--guardrail-loop-breaker", action=argparse.BooleanOptionalAction, default=_env_bool("NEUTRINO_GUARDRAIL_LOOP_BREAKER", True))
+    parser.add_argument("--guardrail-max-retries", type=int, default=int(os.getenv("NEUTRINO_GUARDRAIL_MAX_RETRIES", "3")))
     parser.add_argument("--log-trajectories", default=os.getenv("NEUTRINO_TRAJECTORY_LOG") or None)
     parser.add_argument("--model-override", default=os.getenv("NEUTRINO_MODEL_OVERRIDE") or None)
     parser.add_argument("--temperature-override", type=float, default=_env_opt_float("NEUTRINO_TEMPERATURE_OVERRIDE"))
@@ -1375,6 +1535,13 @@ def main(argv: list[str] | None = None) -> None:
         dashboard_max_chars=args.dashboard_max_chars,
         max_tool_chars=args.max_tool_chars,
         strip_think=args.strip_think,
+        guardrails_enabled=args.guardrails,
+        guardrail_dashboard_write=args.guardrail_dashboard_write,
+        guardrail_loki_truncation=args.guardrail_loki_truncation,
+        guardrail_grounding=args.guardrail_grounding,
+        guardrail_grounding_numbers=args.guardrail_grounding_numbers,
+        guardrail_loop_breaker=args.guardrail_loop_breaker,
+        guardrail_max_retries=max(0, args.guardrail_max_retries),
         trajectory_log_path=args.log_trajectories,
         model_override=args.model_override,
         temperature_override=args.temperature_override,

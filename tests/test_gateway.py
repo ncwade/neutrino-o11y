@@ -1185,3 +1185,800 @@ async def test_proxy_temperature_override_and_health(monkeypatch: pytest.MonkeyP
         )
         assert r.status_code == 200
     assert seen_temps == [0.1]
+
+
+# ---------------------------------------------------------------------------
+# Phase 1 Guardrails tests
+# ---------------------------------------------------------------------------
+
+
+def _make_dash_read_messages(uid: str = "metrics-board", panels: list[dict] | None = None) -> list[dict]:
+    if panels is None:
+        panels = [
+            {
+                "id": 1,
+                "title": "Req Rate",
+                "type": "timeseries",
+                "gridPos": {"x": 0, "y": 0, "w": 12, "h": 8},
+                "datasource": {"type": "prometheus", "uid": "prom-main"},
+                "targets": [{"refId": "A", "expr": "sum(rate(widget_requests_total[5m]))"}],
+            },
+            {
+                "id": 2,
+                "title": "Legacy Peak",
+                "type": "stat",
+                "gridPos": {"x": 12, "y": 0, "w": 12, "h": 8},
+                "datasource": {"type": "prometheus", "uid": "prom-main"},
+                "targets": [{"refId": "A", "expr": "max(legacy_gauge_metric)"}],
+            },
+        ]
+    return [
+        {"role": "system", "content": "You are an observability assistant."},
+        {"role": "user", "content": f"Update dashboard {uid} to add queue panels."},
+        {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                {
+                    "id": "call_read",
+                    "type": "function",
+                    "function": {"name": "get_dashboard_by_uid", "arguments": json.dumps({"uid": uid})},
+                }
+            ],
+        },
+        {
+            "role": "tool",
+            "tool_call_id": "call_read",
+            "name": "get_dashboard_by_uid",
+            "content": json.dumps({"dashboard": {"uid": uid, "panels": panels}, "meta": {"version": 1}}),
+        },
+    ]
+
+
+def test_dashboard_guard_dropped_panel_and_nested_row_preservation() -> None:
+    from neutrino_o11y.gateway.guardrails import check_dashboard_write
+
+    nested_panels = [
+        {
+            "id": 1,
+            "title": "Top Panel",
+            "type": "timeseries",
+            "gridPos": {"x": 0, "y": 0, "w": 24, "h": 8},
+            "targets": [{"refId": "A", "expr": "rate(alpha_req_total[5m])"}],
+        },
+        {
+            "id": 10,
+            "title": "Details Row",
+            "type": "row",
+            "collapsed": True,
+            "gridPos": {"x": 0, "y": 8, "w": 24, "h": 1},
+            "panels": [
+                {
+                    "id": 11,
+                    "title": "Nested Child",
+                    "type": "timeseries",
+                    "gridPos": {"x": 0, "y": 9, "w": 12, "h": 8},
+                    "targets": [{"refId": "A", "expr": "alpha_child_gauge"}],
+                }
+            ],
+        },
+    ]
+    msgs = _make_dash_read_messages("board-a", nested_panels)
+
+    # Full dashboard JSON string dropping id=1 and nested id=11.
+    bad_args = {
+        "uid": "board-a",
+        "dashboard": json.dumps({"uid": "board-a", "panels": [{"id": 10, "title": "Details Row", "type": "row", "gridPos": {"x": 0, "y": 0, "w": 24, "h": 1}, "panels": []}]}),
+    }
+    issues = check_dashboard_write(msgs, "update_dashboard", bad_args)
+    joined = " ".join(issues)
+    assert "drops previously existing panel ID(s)" in joined
+    assert "1" in joined and "11" in joined
+    assert "nested panel ID(s)" in joined
+
+    # Preserving top-level, row, and nested panel passes cleanly.
+    good_dash = {"uid": "board-a", "panels": nested_panels}
+    assert check_dashboard_write(msgs, "update_dashboard", {"uid": "board-a", "dashboard": good_dash}) == []
+
+
+def test_dashboard_guard_gridpos_geometry_and_untouched_legacy_panel() -> None:
+    from neutrino_o11y.gateway.guardrails import check_dashboard_write
+
+    msgs = _make_dash_read_messages("board-b")
+    existing = json.loads(msgs[-1]["content"])["dashboard"]["panels"]
+
+    # Adding valid non-overlapping touching panel must NOT false-positive on untouched legacy id=2.
+    valid_new = {
+        "id": 3,
+        "title": "Queue Peak",
+        "type": "stat",
+        "gridPos": {"x": 0, "y": 8, "w": 12, "h": 6},
+        "datasource": {"type": "prometheus", "uid": "prom-main"},
+        "targets": [{"refId": "A", "expr": "max_over_time(alpha_queue_depth{svc=\"alpha\"}[$__range])"}],
+    }
+    assert check_dashboard_write(msgs, "update_dashboard", {"uid": "board-b", "dashboard": {"uid": "board-b", "panels": existing + [valid_new]}}) == []
+
+    # Overlapping + x+w>24 + negative/non-positive dimensions.
+    bad_panels = [
+        {"id": 3, "title": "Overlap", "type": "timeseries", "gridPos": {"x": 2, "y": 2, "w": 12, "h": 6}, "targets": []},
+        {"id": 4, "title": "Wide", "type": "timeseries", "gridPos": {"x": 16, "y": 8, "w": 12, "h": 6}, "targets": []},
+        {"id": 5, "title": "BadDims", "type": "timeseries", "gridPos": {"x": -1, "y": -2, "w": 0, "h": -3}, "targets": []},
+    ]
+    issues = check_dashboard_write(msgs, "update_dashboard", {"uid": "board-b", "dashboard": {"uid": "board-b", "panels": existing + bad_panels}})
+    joined = " ".join(issues)
+    assert "Overlapping gridPos" in joined
+    assert "x+w=28 > 24" in joined
+    assert "x=-1 < 0" in joined
+    assert "y=-2 < 0" in joined
+    assert "w=0 <= 0" in joined
+    assert "h=-3 <= 0" in joined
+
+
+def test_dashboard_guard_promql_bare_instant_agg_and_operations_schema() -> None:
+    from neutrino_o11y.gateway.guardrails import check_dashboard_write
+
+    msgs = _make_dash_read_messages("board-c")
+    # mcp-grafana operations format with trailing space in "$.panels/- ".
+    bad_ops = {
+        "uid": "board-c",
+        "operations": [
+            {
+                "op": "add",
+                "path": "$.panels/- ",
+                "value": {
+                    "id": 3,
+                    "title": "Peak Depth",
+                    "type": "stat",
+                    "gridPos": {"x": 0, "y": 8, "w": 12, "h": 6},
+                    "datasource": {"type": "prometheus", "uid": "prom-main"},
+                    "targets": [{"refId": "A", "expr": 'max(alpha_queue_depth{svc="alpha"})'}],
+                },
+            },
+            {
+                "op": "add",
+                "path": "$.panels/- ",
+                "value": {
+                    "id": 4,
+                    "title": "Ratio Share",
+                    "type": "timeseries",
+                    "gridPos": {"x": 12, "y": 8, "w": 12, "h": 6},
+                    "datasource": {"type": "prometheus", "uid": "prom-main"},
+                    "targets": [{"refId": "A", "expr": 'max(alpha_queue_depth{svc="beta"}) / max(alpha_queue_depth{svc="alpha"})'}],
+                },
+            },
+        ],
+    }
+    issues = check_dashboard_write(msgs, "update_dashboard", bad_ops)
+    assert len(issues) == 2
+    assert all("Bare instant aggregator" in msg for msg in issues)
+
+    # Also catch on patch_dashboard with bare min()/avg() on gauge/bargauge.
+    patch_bad = {
+        "uid": "board-c",
+        "patch": [
+            {
+                "op": "add",
+                "path": "/panels/-",
+                "value": {
+                    "id": 5,
+                    "title": "Avg Gauge",
+                    "type": "bargauge",
+                    "gridPos": {"x": 0, "y": 14, "w": 12, "h": 6},
+                    "targets": [{"refId": "A", "expr": "avg(beta_latency_ms)"}],
+                },
+            }
+        ],
+    }
+    assert len(check_dashboard_write(msgs, "patch_dashboard", patch_bad)) == 1
+
+    # Valid range aggregations, rate(), HTTP path strings, and Loki panels must NOT false-positive.
+    good_ops = {
+        "uid": "board-c",
+        "operations": [
+            {
+                "op": "add",
+                "path": "$.panels/- ",
+                "value": {
+                    "id": 3,
+                    "title": "Peak Range",
+                    "type": "stat",
+                    "gridPos": {"x": 0, "y": 8, "w": 8, "h": 6},
+                    "targets": [{"refId": "A", "expr": 'max_over_time(alpha_queue_depth{route="/api/v1/items"}[$__range])'}],
+                },
+            },
+            {
+                "op": "add",
+                "path": "$.panels/- ",
+                "value": {
+                    "id": 4,
+                    "title": "Max Rate",
+                    "type": "gauge",
+                    "gridPos": {"x": 8, "y": 8, "w": 8, "h": 6},
+                    "targets": [{"refId": "A", "expr": "max by (svc) (rate(alpha_req_total[$__range]))"}],
+                },
+            },
+            {
+                "op": "add",
+                "path": "$.panels/- ",
+                "value": {
+                    "id": 5,
+                    "title": "Path Filter",
+                    "type": "timeseries",
+                    "gridPos": {"x": 16, "y": 8, "w": 8, "h": 6},
+                    "targets": [{"refId": "A", "expr": 'max(alpha_info{route="/api/v1/items"})'}],
+                },
+            },
+            {
+                "op": "add",
+                "path": "$.panels/- ",
+                "value": {
+                    "id": 6,
+                    "title": "Warn Logs",
+                    "type": "logs",
+                    "gridPos": {"x": 0, "y": 14, "w": 24, "h": 6},
+                    "datasource": {"type": "loki", "uid": "loki-main"},
+                    "targets": [{"refId": "A", "expr": '{svc="alpha"} |= "warn"'}],
+                },
+            },
+        ],
+    }
+    assert check_dashboard_write(msgs, "update_dashboard", good_ops) == []
+
+
+def test_loki_truncation_detection_rules() -> None:
+    from neutrino_o11y.gateway.guardrails import check_loki_truncation
+
+    def _loki_msgs(logql: str, payload: dict, limit: int = 10) -> list[dict]:
+        return [
+            {"role": "user", "content": "How many warnings occurred?"},
+            {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [
+                    {
+                        "id": "lk1",
+                        "type": "function",
+                        "function": {"name": "query_loki_logs", "arguments": json.dumps({"logql": logql, "limit": limit})},
+                    }
+                ],
+            },
+            {"role": "tool", "tool_call_id": "lk1", "name": "query_loki_logs", "content": json.dumps(payload)},
+        ]
+
+    # Triggers on metadata.resultsTruncated=true + numeric answer.
+    trunc_msgs = _loki_msgs(
+        '{svc="alpha"} |= "warn"',
+        {"data": [{"line": "warn msg"}], "metadata": {"linesReturned": 10, "maxLinesAllowed": 10, "resultsTruncated": True}},
+        limit=10,
+    )
+    assert check_loki_truncation(trunc_msgs, "There were 10 warnings in total, peak lag 520s.") is not None
+
+    # Qualitative answer with version/timestamp/window does NOT trigger.
+    assert check_loki_truncation(trunc_msgs, "Warnings are isolated to alpha-svc after the v2.5.0 rollout around 2026-12-28T14:30:00Z in the last 12h.") is None
+
+    # Explicit resultsTruncated=false does NOT trigger.
+    ok_msgs = _loki_msgs(
+        '{svc="alpha"} |= "warn"',
+        {"data": [{"line": "warn msg"}], "metadata": {"linesReturned": 1, "maxLinesAllowed": 10, "resultsTruncated": False}},
+        limit=10,
+    )
+    assert check_loki_truncation(ok_msgs, "There was 1 warning recorded.") is None
+
+    # Compacted truncation marker triggers.
+    comp_msgs = _loki_msgs(
+        '{svc="alpha"}',
+        {"_compacted": True, "returned_lines": 50, "results_truncated": True, "_compaction_note": "Raw log sample"},
+        limit=50,
+    )
+    assert check_loki_truncation(comp_msgs, "Peak latency was 940ms across 50 entries.") is not None
+
+    # Lines returned >= limit without explicit resultsTruncated triggers.
+    lim_msgs = _loki_msgs(
+        '{svc="alpha"}',
+        {"data": [{"line": f"l{i}"} for i in range(10)]},
+        limit=10,
+    )
+    assert check_loki_truncation(lim_msgs, "Found 10 matching log lines.") is not None
+
+    # Once a syntactically valid LogQL metric aggregation query ran, must NOT trigger.
+    with_metric = trunc_msgs + [
+        {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                {
+                    "id": "lk2",
+                    "type": "function",
+                    "function": {"name": "query_loki_logs", "arguments": json.dumps({"logql": 'sum(count_over_time({svc="alpha"} |= "warn" [6h]))'})},
+                }
+            ],
+        },
+        {"role": "tool", "tool_call_id": "lk2", "name": "query_loki_logs", "content": '{"data":{"result":[{"value":[1,"42"]}]}}'},
+    ]
+    assert check_loki_truncation(with_metric, "Total count is 42 warnings.") is None
+
+    # Invalid metric syntax missing `unwrap` and `[range]` must STILL trigger truncation check.
+    with_invalid_metric = trunc_msgs + [
+        {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                {
+                    "id": "lk_bad",
+                    "type": "function",
+                    "function": {"name": "query_loki_logs", "arguments": json.dumps({"logql": '{svc="alpha"} | json | lag_seconds | max_over_time(12h)'})},
+                }
+            ],
+        },
+        {"role": "tool", "tool_call_id": "lk_bad", "name": "query_loki_logs", "content": '{"error":"parse error"}'},
+    ]
+    assert check_loki_truncation(with_invalid_metric, "Peak lag is 268s.") is not None
+
+    # Valid unwrap + range vector suppresses trigger.
+    with_valid_unwrap = trunc_msgs + [
+        {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                {
+                    "id": "lk_ok",
+                    "type": "function",
+                    "function": {"name": "query_loki_logs", "arguments": json.dumps({"logql": 'max_over_time({svc="alpha"} | json | unwrap lag_seconds [12h])'})},
+                }
+            ],
+        },
+        {"role": "tool", "tool_call_id": "lk_ok", "name": "query_loki_logs", "content": '{"data":{"result":[{"value":[1,"530"]}]}}'},
+    ]
+    assert check_loki_truncation(with_valid_unwrap, "Peak lag is 530s.") is None
+
+    # Dashboard tasks and non-quantitative prompts must NOT trigger loki_truncation.
+    qual_prompt_msgs = [{"role": "user", "content": "Did the v2.5.0 rollout trigger these warnings?"}] + trunc_msgs[1:]
+    assert check_loki_truncation(qual_prompt_msgs, "Saw 10 warning lines after rollout.") is None
+    dash_msgs = trunc_msgs + [
+        {"role": "tool", "tool_call_id": "d1", "name": "get_dashboard_by_uid", "content": '{"dashboard":{"uid":"b","panels":[]}}'}
+    ]
+    assert check_loki_truncation(dash_msgs, "Added panel showing 10 warning lines.") is None
+
+
+def test_grounding_check_conversions_exclusions_and_fabrication() -> None:
+    from neutrino_o11y.gateway.guardrails import check_grounding
+
+    raw_bytes = bytes.fromhex("00112233445566778899aabbccddeeff")
+    b64_tid = base64.b64encode(raw_bytes).decode("ascii")
+    hex_tid_b64 = raw_bytes.hex()
+    direct_tid = "abcdef0123456789abcdef0123456789"
+    fake_tid = "deadbeefcafebabedeadbeefcafebabe"
+
+    msgs = [
+        {"role": "user", "content": "Check if we meet our 99.9% SLO over the last 6 hours and inspect slow traces."},
+        {
+            "role": "tool",
+            "tool_call_id": "t1",
+            "name": "query_prometheus",
+            "content": json.dumps({"data": {"result": [{"value": [1700000000, "0.089286"]}, {"value": [1700000000, "530.4"]}]}}),
+        },
+        {
+            "role": "tool",
+            "tool_call_id": "t2",
+            "name": "get_tempo_trace",
+            "content": json.dumps(
+                {
+                    "trace": {
+                        "traceId": b64_tid,
+                        "services": [
+                            {
+                                "serviceName": "alpha-svc",
+                                "scopes": [
+                                    {
+                                        "spans": [
+                                            {
+                                                "name": "op",
+                                                "startTimeUnixNano": "1000000000",
+                                                "endTimeUnixNano": "1342000000",
+                                            }
+                                        ]
+                                    }
+                                ],
+                            }
+                        ],
+                    },
+                    "related": direct_tid.upper(),
+                    "durationNanos": 15004000000,
+                }
+            ),
+        },
+    ]
+
+    # Exact + case-insensitive hex + b64-decoded trace ID + ns->ms + ns->s + ratio->pct + pct->ratio + rounding + prompt/structural exclusions.
+    grounded_answer = (
+        f"1. Trace `{direct_tid}` and `{hex_tid_b64}` took 342ms and 15.0s respectively (peak lag 530 s).\n"
+        "2. Error share is 8.9% (ratio 0.089), below the 99.9% SLO over the last 6h.\n"
+        "3. Saw HTTP 200, 404, and 500 across 3 panels on port 8080 during v2.5.0 on 2026-12-28T14:30:00Z.\n"
+        "4. Query `rate(widget_requests_total[5m])` used p95 over 2026."
+    )
+    bad_tids, bad_nums = check_grounding(msgs, grounded_answer, check_numbers=True)
+    assert bad_tids == []
+    assert bad_nums == []
+
+    # Fabricated trace ID, fabricated latency, and "6%" must NOT be falsely grounded by "6 hours" in prompt!
+    hallucinated = f"Trace {fake_tid} took 10.2s with 6% error share and 487 failures."
+    bad_tids2, bad_nums2 = check_grounding(msgs, hallucinated, check_numbers=True)
+    assert bad_tids2 == [fake_tid]
+    assert "10.2s" in bad_nums2
+    assert "6%" in bad_nums2
+    assert "487" in bad_nums2
+
+    # Default trace-ID-only mode (GW17.1) flags fabricated trace IDs with ZERO numeric false positives.
+    tids_only, nums_only = check_grounding(msgs, hallucinated)
+    assert tids_only == [fake_tid]
+    assert nums_only == []
+
+
+def test_duplicate_loop_breaker_key_order_and_lookback() -> None:
+    from neutrino_o11y.gateway.guardrails import canonical_tool_signature, check_duplicate_tool_calls
+
+    assert canonical_tool_signature("query_loki_logs", '{"b":2,"a":1}') == canonical_tool_signature(
+        "query_loki_logs", {"a": 1, "b": 2}
+    )
+
+    msgs = [
+        {"role": "user", "content": "Investigate"},
+        {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "query_loki_logs", "arguments": '{"a": 1, "b": 2}'}}],
+        },
+        {"role": "tool", "tool_call_id": "c1", "name": "query_loki_logs", "content": "{}"},
+        {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [{"id": "c2", "type": "function", "function": {"name": "query_prometheus", "arguments": '{"expr": "up"}'}}],
+        },
+        {"role": "tool", "tool_call_id": "c2", "name": "query_prometheus", "content": "{}"},
+    ]
+    # Identical to 2 turns ago (ignoring JSON key order).
+    assert check_duplicate_tool_calls(
+        msgs,
+        [{"id": "c3", "type": "function", "function": {"name": "query_loki_logs", "arguments": '{"b":2,"a":1}'}}],
+        lookback_turns=2,
+    ) == [0]
+    # Distinct args allowed.
+    assert check_duplicate_tool_calls(
+        msgs,
+        [{"id": "c3", "type": "function", "function": {"name": "query_loki_logs", "arguments": '{"a": 9, "b": 2}'}}],
+        lookback_turns=2,
+    ) == []
+    # Duplicate inside same turn caught.
+    assert check_duplicate_tool_calls(
+        msgs,
+        [
+            {"id": "c3", "type": "function", "function": {"name": "list_datasources", "arguments": "{}"}},
+            {"id": "c4", "type": "function", "function": {"name": "list_datasources", "arguments": "{}"}},
+        ],
+        lookback_turns=2,
+    ) == [1]
+    # Call older than lookback=2 allowed.
+    msgs_older = msgs + [
+        {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [{"id": "c3", "type": "function", "function": {"name": "list_datasources", "arguments": "{}"}}],
+        },
+        {"role": "tool", "tool_call_id": "c3", "name": "list_datasources", "content": "[]"},
+    ]
+    assert check_duplicate_tool_calls(
+        msgs_older,
+        [{"id": "c4", "type": "function", "function": {"name": "query_loki_logs", "arguments": '{"a":1,"b":2}'}}],
+        lookback_turns=2,
+    ) == []
+
+
+@pytest.mark.asyncio
+async def test_proxy_guardrails_dashboard_retry_and_kv_prefix_immutability(tmp_path: Path) -> None:
+    seen_requests: list[dict] = []
+    log_path = tmp_path / "traj.jsonl"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        seen_requests.append(body)
+        if len(seen_requests) == 1:
+            return httpx.Response(
+                200,
+                json={
+                    "id": "r1",
+                    "model": "neutrino-2",
+                    "choices": [
+                        {
+                            "index": 0,
+                            "finish_reason": "tool_calls",
+                            "message": {
+                                "role": "assistant",
+                                "content": None,
+                                "tool_calls": [
+                                    {
+                                        "id": "u1",
+                                        "type": "function",
+                                        "function": {
+                                            "name": "update_dashboard",
+                                            "arguments": json.dumps(
+                                                {
+                                                    "uid": "metrics-board",
+                                                    "operations": [
+                                                        {
+                                                            "op": "add",
+                                                            "path": "$.panels/- ",
+                                                            "value": {
+                                                                "id": 3,
+                                                                "title": "Peak",
+                                                                "type": "stat",
+                                                                "gridPos": {"x": 0, "y": 8, "w": 12, "h": 6},
+                                                                "targets": [{"refId": "A", "expr": "max(alpha_queue_depth)"}],
+                                                            },
+                                                        }
+                                                    ],
+                                                }
+                                            ),
+                                        },
+                                    }
+                                ],
+                            },
+                        }
+                    ],
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "id": "r2",
+                "model": "neutrino-2",
+                "choices": [
+                    {
+                        "index": 0,
+                        "finish_reason": "tool_calls",
+                        "message": {
+                            "role": "assistant",
+                            "content": None,
+                            "tool_calls": [
+                                {
+                                    "id": "u2",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "update_dashboard",
+                                        "arguments": json.dumps(
+                                            {
+                                                "uid": "metrics-board",
+                                                "operations": [
+                                                    {
+                                                        "op": "add",
+                                                        "path": "$.panels/- ",
+                                                        "value": {
+                                                            "id": 3,
+                                                            "title": "Peak",
+                                                            "type": "stat",
+                                                            "gridPos": {"x": 0, "y": 8, "w": 12, "h": 6},
+                                                            "targets": [{"refId": "A", "expr": "max_over_time(alpha_queue_depth[$__range])"}],
+                                                        },
+                                                    }
+                                                ],
+                                            }
+                                        ),
+                                    },
+                                }
+                            ],
+                        },
+                    }
+                ],
+                "usage": {"total_tokens": 120},
+            },
+        )
+
+    cfg = ProxyConfig(guardrails_enabled=True, trajectory_log_path=str(log_path))
+    app = create_app(cfg, transport=httpx.MockTransport(handler))
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        h = await client.get("/health")
+        assert h.json()["guardrails_enabled"] is True
+        r = await client.post("/v1/chat/completions", json={"model": "neutrino-2", "messages": _make_dash_read_messages()})
+
+    assert r.status_code == 200
+    assert len(seen_requests) == 2
+    assert r.headers["X-Neutrino-Guardrails-Triggered"] == "dashboard_write"
+    assert r.headers["X-Neutrino-Guardrails-Retries"] == "1"
+    # Strict KV-prefix immutability: initial messages prefix MUST match byte-for-byte!
+    init_msgs = seen_requests[0]["messages"]
+    retry_msgs = seen_requests[1]["messages"]
+    assert json.dumps(retry_msgs[: len(init_msgs)], sort_keys=True) == json.dumps(init_msgs, sort_keys=True)
+    assert retry_msgs[0] == {"role": "system", "content": "You are an observability assistant."}
+    assert retry_msgs[-1]["role"] == "tool"
+    assert "blocked_by_guardrail" in retry_msgs[-1]["content"]
+    # Final returned call is the fixed query.
+    final_args = json.loads(r.json()["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"])
+    assert "max_over_time" in final_args["operations"][0]["value"]["targets"][0]["expr"]
+
+    recs = read_trajectories(log_path)
+    assert len(recs) == 1
+    assert recs[0].metadata["guardrails_enabled"] is True
+    assert recs[0].metadata["guardrails_triggered"] == ["dashboard_write"]
+    assert recs[0].metadata["guardrails_retries"] == 1
+
+
+@pytest.mark.asyncio
+async def test_proxy_guardrails_loki_grounding_loop_caps_and_disabled_passthrough() -> None:
+    # 1. Loki truncation triggers at most once; retry draft returned cleanly without infinite loop.
+    loki_calls: list[dict] = []
+
+    def loki_handler(request: httpx.Request) -> httpx.Response:
+        loki_calls.append(json.loads(request.content.decode("utf-8")))
+        return httpx.Response(
+            200,
+            json={
+                "id": f"lk-{len(loki_calls)}",
+                "model": "neutrino-2",
+                "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "Total 50 errors occurred."}}],
+            },
+        )
+
+    loki_msgs = [
+        {"role": "system", "content": "SRE"},
+        {"role": "user", "content": "Count errors"},
+        {"role": "assistant", "content": None, "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "query_loki_logs", "arguments": '{"logql":"{svc=\\"a\\"}","limit":50}'}}]},
+        {"role": "tool", "tool_call_id": "c1", "name": "query_loki_logs", "content": json.dumps({"data": [{"line": "err"}], "metadata": {"linesReturned": 50, "resultsTruncated": True}})},
+    ]
+    app_lk = create_app(
+        ProxyConfig(guardrails_enabled=True, guardrail_loki_truncation=True, guardrail_grounding=False),
+        transport=httpx.MockTransport(loki_handler),
+    )
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app_lk), base_url="http://test") as client:
+        r = await client.post("/v1/chat/completions", json={"model": "neutrino-2", "messages": loki_msgs})
+    assert r.status_code == 200
+    assert len(loki_calls) == 2  # initial + 1 retry max
+    assert r.headers["X-Neutrino-Guardrails-Triggered"] == "loki_truncation"
+    assert r.headers["X-Neutrino-Guardrails-Retries"] == "1"
+    assert loki_calls[1]["messages"][: len(loki_calls[0]["messages"])] == loki_calls[0]["messages"]
+
+    # 2. Grounding triggers at most once.
+    gr_calls: list[dict] = []
+
+    def gr_handler(request: httpx.Request) -> httpx.Response:
+        gr_calls.append(json.loads(request.content.decode("utf-8")))
+        return httpx.Response(
+            200,
+            json={
+                "id": f"gr-{len(gr_calls)}",
+                "model": "neutrino-2",
+                "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "Trace deadbeefcafebabedeadbeefcafebabe took 999ms."}}],
+            },
+        )
+
+    gr_msgs = [
+        {"role": "user", "content": "Find slow trace"},
+        {"role": "tool", "tool_call_id": "t1", "name": "search_tempo_traces", "content": '{"traces":[]}'},
+    ]
+    app_gr = create_app(ProxyConfig(guardrails_enabled=True), transport=httpx.MockTransport(gr_handler))
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app_gr), base_url="http://test") as client:
+        r = await client.post("/v1/chat/completions", json={"model": "neutrino-2", "messages": gr_msgs})
+    assert r.status_code == 200
+    assert len(gr_calls) == 2
+    assert r.headers["X-Neutrino-Guardrails-Triggered"] == "grounding"
+    assert r.headers["X-Neutrino-Guardrails-Retries"] == "1"
+    assert "deadbeefcafebabedeadbeefcafebabe" in gr_calls[1]["messages"][-1]["content"]
+    assert "do not repeat an identical tool call" in gr_calls[1]["messages"][-1]["content"]
+    assert "999ms" not in gr_calls[1]["messages"][-1]["content"]  # GW17.1 default: trace-ID-only grounding
+
+    # 3. Duplicate-call loop breaker respects cap=2 and handles mixed sibling calls.
+    dup_calls: list[dict] = []
+
+    def dup_handler(request: httpx.Request) -> httpx.Response:
+        dup_calls.append(json.loads(request.content.decode("utf-8")))
+        return httpx.Response(
+            200,
+            json={
+                "id": f"dp-{len(dup_calls)}",
+                "model": "neutrino-2",
+                "choices": [
+                    {
+                        "index": 0,
+                        "finish_reason": "tool_calls",
+                        "message": {
+                            "role": "assistant",
+                            "content": None,
+                            "tool_calls": [
+                                {"id": f"dup_{len(dup_calls)}", "type": "function", "function": {"name": "list_datasources", "arguments": "{}"}},
+                                {"id": f"sib_{len(dup_calls)}", "type": "function", "function": {"name": "query_prometheus", "arguments": '{"expr":"up"}'}},
+                            ],
+                        },
+                    }
+                ],
+            },
+        )
+
+    dup_msgs = [
+        {"role": "user", "content": "List datasources"},
+        {"role": "assistant", "content": None, "tool_calls": [{"id": "d0", "type": "function", "function": {"name": "list_datasources", "arguments": "{}"}}]},
+        {"role": "tool", "tool_call_id": "d0", "name": "list_datasources", "content": "[]"},
+    ]
+    app_dp = create_app(ProxyConfig(guardrails_enabled=True, guardrail_max_retries=3), transport=httpx.MockTransport(dup_handler))
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app_dp), base_url="http://test") as client:
+        r = await client.post("/v1/chat/completions", json={"model": "neutrino-2", "messages": dup_msgs})
+    assert r.status_code == 200
+    assert len(dup_calls) == 3  # initial + 2 retries (loop_breaker cap=2)
+    assert r.headers["X-Neutrino-Guardrails-Triggered"] == "loop_breaker"
+    assert r.headers["X-Neutrino-Guardrails-Retries"] == "2"
+    # Sibling tool call got a matching deferred tool message.
+    tail = dup_calls[1]["messages"][-2:]
+    assert tail[0]["tool_call_id"] == "dup_1"
+    assert "loop_breaker" in tail[0]["content"]
+    assert tail[1]["tool_call_id"] == "sib_1"
+    assert "deferred" in tail[1]["content"]
+
+    # 4. Disabled mode is 100% pass-through (zero extra upstream calls).
+    off_calls: list[int] = []
+
+    def off_handler(request: httpx.Request) -> httpx.Response:
+        off_calls.append(1)
+        return httpx.Response(
+            200,
+            json={
+                "id": "off-1",
+                "model": "neutrino-2",
+                "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "Trace deadbeefcafebabedeadbeefcafebabe took 999ms."}}],
+            },
+        )
+
+    app_off = create_app(ProxyConfig(guardrails_enabled=False), transport=httpx.MockTransport(off_handler))
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app_off), base_url="http://test") as client:
+        r = await client.post("/v1/chat/completions", json={"model": "neutrino-2", "messages": gr_msgs})
+    assert r.status_code == 200
+    assert len(off_calls) == 1
+    assert r.headers["X-Neutrino-Guardrails-Triggered"] == ""
+    assert r.headers["X-Neutrino-Guardrails-Retries"] == "0"
+
+
+def test_guardrails_env_flags_and_zero_contamination(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Defaults match GW17.1: guardrails off overall; when enabled, loki_truncation=False and grounding_numbers=False.
+    default_cfg = ProxyConfig()
+    assert default_cfg.guardrails_enabled is False
+    assert default_cfg.guardrail_dashboard_write is True
+    assert default_cfg.guardrail_loop_breaker is True
+    assert default_cfg.guardrail_grounding is True
+    assert default_cfg.guardrail_grounding_numbers is False
+    assert default_cfg.guardrail_loki_truncation is False
+
+    monkeypatch.setenv("NEUTRINO_GUARDRAILS_ENABLED", "true")
+    monkeypatch.setenv("NEUTRINO_GUARDRAIL_DASHBOARD_WRITE", "false")
+    monkeypatch.setenv("NEUTRINO_GUARDRAIL_LOKI_TRUNCATION", "1")
+    monkeypatch.setenv("NEUTRINO_GUARDRAIL_GROUNDING", "1")
+    monkeypatch.setenv("NEUTRINO_GUARDRAIL_GROUNDING_NUMBERS", "1")
+    monkeypatch.setenv("NEUTRINO_GUARDRAIL_LOOP_BREAKER", "0")
+    monkeypatch.setenv("NEUTRINO_GUARDRAIL_MAX_RETRIES", "2")
+    cfg = ProxyConfig.from_env()
+    assert cfg.guardrails_enabled is True
+    assert cfg.guardrail_dashboard_write is False
+    assert cfg.guardrail_loki_truncation is True
+    assert cfg.guardrail_grounding is True
+    assert cfg.guardrail_grounding_numbers is True
+    assert cfg.guardrail_loop_breaker is False
+    assert cfg.guardrail_max_retries == 2
+
+    gw_dir = Path(__file__).resolve().parent.parent / "src" / "neutrino_o11y" / "gateway"
+    combined = "\n".join((gw_dir / fname).read_text(encoding="utf-8") for fname in ("guardrails.py", "proxy.py")).lower()
+    for forbidden in (
+        "order-service",
+        "payment-service",
+        "user-service",
+        "api-gateway",
+        "webapp",
+        "auth-cache-refresh",
+        "service_cache_refresh_lag",
+        "service_retry_queue_depth",
+        "user-access-overview",
+        "service-overview",
+        "svc-annotate",
+        "o11y-bench",
+        "cache-refresh-lag",
+        "find-slow-traces",
+        "find-slow-requests",
+        "burn-rate-assessment",
+        "/users/",
+    ):
+        assert forbidden not in combined, f"Contamination detected: {forbidden!r}"
+

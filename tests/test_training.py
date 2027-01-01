@@ -917,6 +917,250 @@ def test_serve_mlx_kv_prefix_cache_planning_and_reporting() -> None:
     assert r_err.json()["error"]["code"] == "context_length_exceeded"
 
 
+def test_serve_mlx_inkling2_detection_parser_scale_and_endpoint(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+    from neutrino_o11y.training import inkling2_lora, rft_dpo
+    from neutrino_o11y.training.serve_mlx import (
+        MLXBackend,
+        detect_model_arch,
+        normalize_messages_for_template,
+        prompt_cache_offset,
+    )
+
+    # 1. Arch detection from config.json, repo string, override, and fallback.
+    ink_dir = tmp_path / "custom-local-ckpt"
+    ink_dir.mkdir()
+    (ink_dir / "config.json").write_text(
+        json.dumps({"model_type": "inkling2", "text_config": {"model_type": "inkling2_loop_text", "model_max_length": 1048576}}),
+        encoding="utf-8",
+    )
+    assert detect_model_arch(str(ink_dir)) == "inkling2"
+    assert MLXBackend(str(ink_dir))._read_max_position_embeddings(str(ink_dir)) == 1048576
+    assert detect_model_arch("org/Inkling-2-Mini-MLX-4bit") == "inkling2"
+    assert detect_model_arch("org/Qwen3-8B-MLX-4bit") == "qwen"
+    assert detect_model_arch("org/Qwen3-8B-MLX-4bit", arch="inkling2") == "inkling2"
+    assert detect_model_arch(str(ink_dir), arch="qwen") == "qwen"
+    with pytest.raises(ValueError, match="Unsupported arch"):
+        detect_model_arch(str(ink_dir), arch="invalid")
+
+    # 2. Inkling-2 parser converts tool args to OpenAI JSON strings and strips thinking/stop tokens.
+    raw_ink_tool = (
+        "<|message_model|><|content_thinking|>plan query<|end_message|>"
+        '<|message_model|>query_prometheus<|content_invoke_tool_json|>'
+        '{"name":"query_prometheus","args":{"expr":"up","limit":5}}'
+        "<|end_message|><|content_model_end_sampling|>"
+    )
+    txt, tcs = parse_model_output(raw_ink_tool, strip_thinking=True, arch="inkling2")
+    assert txt == ""
+    assert len(tcs) == 1
+    assert tcs[0]["function"]["name"] == "query_prometheus"
+    assert isinstance(tcs[0]["function"]["arguments"], str)
+    assert json.loads(tcs[0]["function"]["arguments"]) == {"expr": "up", "limit": 5}
+
+    txt_keep, _ = parse_model_output(raw_ink_tool, strip_thinking=False, arch="inkling2")
+    assert "<think>plan query</think>" in txt_keep
+
+    raw_ink_text = (
+        "<|message_model|><|content_thinking|>draft<|end_message|>"
+        "<|message_model|><|content_text|>All targets healthy.<|end_message|>"
+        "<|content_model_end_sampling|>"
+    )
+    vis, tcs_empty = parse_model_output(raw_ink_text, strip_thinking=True, arch="inkling2")
+    assert vis == "All targets healthy."
+    assert tcs_empty == []
+
+    # Qwen default behavior untouched.
+    q_txt, q_tcs = parse_model_output('<think>r</think><tool_call>{"name":"list_datasources","arguments":{}}</tool_call>')
+    assert q_txt == ""
+    assert len(q_tcs) == 1 and q_tcs[0]["function"]["name"] == "list_datasources"
+
+    # 3. prompt_cache_offset handles both Qwen KVCache and Inkling-2 CacheList.
+    assert prompt_cache_offset([SimpleNamespace(offset=128)]) == 128
+    assert prompt_cache_offset([SimpleNamespace(caches=[SimpleNamespace(offset=256), SimpleNamespace()])]) == 256
+    assert prompt_cache_offset([]) is None
+
+    # 4. Prompt normalization handles JSON-string args & content=None cleanly.
+    normed = normalize_messages_for_template(
+        [
+            {"role": "assistant", "content": None, "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "fn", "arguments": '{"a":1}'}}]},
+            {"role": "tool", "tool_call_id": "c1", "content": "{}"},
+        ]
+    )
+    assert normed[0]["content"] == ""
+    assert normed[0]["tool_calls"][0]["function"]["arguments"] == {"a": 1}
+
+    # 5. Adapter scale override forwards exact scale=0.25 (alpha=8.0 for r=32) instead of config scale=2.0.
+    ad_dir = tmp_path / "ink-adapter"
+    ad_dir.mkdir()
+    (ad_dir / "adapter_config.json").write_text(
+        json.dumps(
+            {
+                "lora_parameters": {"rank": 32, "alpha": 64.0, "scale": 2.0, "keys": ["q_proj", "mlp_gate", "mlp_resid"]},
+                "layers": [0, 1],
+            }
+        ),
+        encoding="utf-8",
+    )
+    captured: dict = {}
+    monkeypatch.setattr(
+        inkling2_lora,
+        "attach_fadapt_lora",
+        lambda lm, layer_ids=None, target_modules=(), rank=8, alpha=16.0: captured.update(
+            {"layers": layer_ids, "keys": target_modules, "rank": rank, "alpha": alpha}
+        ),
+    )
+    monkeypatch.setattr(
+        inkling2_lora,
+        "load_mlx_lora_weights",
+        lambda lm, path, strict=True: captured.update({"loaded_path": str(path), "strict": strict}) or {"loaded_tensors": 12},
+    )
+    monkeypatch.setattr(rft_dpo, "_set_lora_scale", lambda lm, s: captured.update({"set_scale": s}))
+
+    b_override = MLXBackend(str(ink_dir), adapter_path=str(ad_dir), adapter_scale=0.25)
+    b_override._model = object()
+    b_override._load_inkling2_adapter()
+    assert captured["rank"] == 32
+    assert captured["alpha"] == pytest.approx(8.0)
+    assert captured["set_scale"] == pytest.approx(0.25)
+    assert captured["layers"] == [0, 1]
+    assert captured["keys"] == ("q_proj", "mlp_gate", "mlp_resid")
+    assert captured["strict"] is True
+    assert b_override._resolved_adapter_scale == pytest.approx(0.25)
+
+    captured.clear()
+    b_cfg = MLXBackend(str(ink_dir), adapter_path=str(ad_dir))
+    b_cfg._model = object()
+    b_cfg._load_inkling2_adapter()
+    assert captured["alpha"] == pytest.approx(64.0)
+    assert captured["set_scale"] == pytest.approx(2.0)
+
+    b_bad = MLXBackend(str(ink_dir), adapter_path=str(ad_dir), adapter_scale=0.0)
+    b_bad._model = object()
+    with pytest.raises(ValueError, match="adapter_scale must be > 0"):
+        b_bad._load_inkling2_adapter()
+
+    # 6. OpenAI endpoint with Inkling-2 backend reports arch/scale and emits string tool args.
+    class FakeInkBackend:
+        model_id = "inkling2-mini-test"
+        model_path = str(ink_dir)
+        arch = "inkling2"
+        adapter_path = str(ad_dir)
+        _resolved_adapter_scale = 0.25
+        kv_prefix_cache = True
+        _model = object()
+        _cached_tokens: list[int] = []
+        _max_position_embeddings = 131072
+        _lock = None
+
+        def generate_sync(self, messages, tools, max_tokens, temperature, top_p):
+            return {
+                "raw_output": raw_ink_tool,
+                "prompt_tokens": 50,
+                "cached_tokens": 0,
+                "completion_tokens": 20,
+                "elapsed_seconds": 0.4,
+            }
+
+    client = TestClient(create_app(FakeInkBackend()))
+    h = client.get("/health").json()
+    assert h["arch"] == "inkling2"
+    assert h["adapter_scale"] == pytest.approx(0.25)
+    assert h["max_position_embeddings"] == 131072
+
+    resp = client.post("/v1/chat/completions", json={"messages": [{"role": "user", "content": "check"}]})
+    assert resp.status_code == 200
+    msg = resp.json()["choices"][0]["message"]
+    assert resp.json()["choices"][0]["finish_reason"] == "tool_calls"
+    assert msg["content"] is None
+    assert json.loads(msg["tool_calls"][0]["function"]["arguments"]) == {"expr": "up", "limit": 5}
+
+    serve_src = (REPO_ROOT / "src" / "neutrino_o11y" / "training" / "serve_mlx.py").read_text(encoding="utf-8")
+    assert "/Users/" not in serve_src
+
+
+def test_serve_mlx_inkling2_chunked_prefill_and_snapshot_parity_cpu() -> None:
+    pytest.importorskip("mlx_vlm")
+    import mlx.core as mx
+    from neutrino_o11y.training.inkling2_lora import _build_synthetic_model
+    from neutrino_o11y.training.serve_mlx import (
+        MLXBackend,
+        chunked_prefill_inkling2,
+        prompt_cache_offset,
+        restore_inkling2_cache,
+        snapshot_inkling2_cache,
+    )
+
+    mx.set_default_device(mx.cpu)
+    lm = _build_synthetic_model(dtype=mx.float32)
+    lm.eval()
+
+    # Prompt length 22 exceeds synthetic sliding_window_size=16 so wrap-around offset math is verified!
+    p1_ids = list(range(10, 32))
+    # Turn 2 keeps exact Turn 1 prompt prefix (22 tokens) and diverges after it (simulating stripped thinking).
+    p2_ids = list(p1_ids) + [77, 88, 99, 101, 102, 103]
+
+    # 1. Ground-truth single-pass logits on Turn 1 and Turn 2.
+    c_ref1 = lm.make_cache()
+    ref1_logits = lm(mx.array([p1_ids], dtype=mx.int32), cache=c_ref1).logits[:, -1, :]
+    mx.eval(ref1_logits)
+
+    c_ref2 = lm.make_cache()
+    ref2_logits = lm(mx.array([p2_ids], dtype=mx.int32), cache=c_ref2).logits[:, -1, :]
+    mx.eval(ref2_logits)
+
+    # 2. Chunked prefill (step=5, skip_logits=True) + snapshot at len(p1_ids)-1 + final 1-token logits.
+    c_chunk = lm.make_cache()
+    n_chunks = chunked_prefill_inkling2(lm, c_chunk, p1_ids[:-1], prefill_step_size=5)
+    assert n_chunks == 5  # ceil(21 / 5)
+    assert prompt_cache_offset(c_chunk) == len(p1_ids) - 1
+
+    snaps, snap_bytes = snapshot_inkling2_cache(c_chunk)
+    assert snaps is not None and snap_bytes > 0
+
+    got1_logits = lm(mx.array([p1_ids[-1:]], dtype=mx.int32), cache=c_chunk).logits[:, -1, :]
+    mx.eval(got1_logits)
+    assert float(mx.max(mx.abs(ref1_logits - got1_logits)).item()) < 1e-4
+
+    # Simulate in-place decode mutations on c_chunk (must NOT corrupt the saved snapshot!).
+    lm(mx.array([[555, 666, 777]], dtype=mx.int32), cache=c_chunk, skip_logits=True)
+    mx.eval(c_chunk[0].state[0][0])
+
+    # 3. Restore snapshot into a fresh cache and chunked-prefill ONLY Turn 2 delta.
+    c_turn2 = lm.make_cache()
+    assert restore_inkling2_cache(c_turn2, snaps) is True
+    assert prompt_cache_offset(c_turn2) == len(p1_ids) - 1
+
+    delta = p2_ids[len(p1_ids) - 1 :]
+    chunked_prefill_inkling2(lm, c_turn2, delta[:-1], prefill_step_size=4)
+    got2_logits = lm(mx.array([delta[-1:]], dtype=mx.int32), cache=c_turn2).logits[:, -1, :]
+    mx.eval(got2_logits)
+    assert float(mx.max(mx.abs(ref2_logits - got2_logits)).item()) < 1e-4
+
+    # 4. End-to-end MLXBackend._generate_inkling2_sync verifies cached_tokens > 0 on Turn 2 divergence.
+    class FakeTok:
+        eos_token_id = 999
+        unk_token_id = 0
+
+        def decode(self, ids, skip_special_tokens=False):
+            return f"<toks:{len(ids)}>"
+
+    backend = MLXBackend("org/Inkling-2-Mini-MLX-4bit", prefill_step_size=5)
+    backend._model = lm
+    backend._tokenizer = FakeTok()
+    backend._stop_token_ids = {999}
+
+    r1 = backend._generate_inkling2_sync(p1_ids, eff_max_tokens=3, temperature=0.0, top_p=1.0)
+    assert r1["cached_tokens"] == 0
+    assert r1["completion_tokens"] == 3
+    assert len(backend._prompt_snapshot_tokens) == len(p1_ids) - 1
+
+    r2 = backend._generate_inkling2_sync(p2_ids, eff_max_tokens=2, temperature=0.0, top_p=1.0)
+    assert r2["cached_tokens"] == len(p1_ids) - 1  # Reused full Turn 1 prompt despite diverged assistant tokens!
+    assert r2["completion_tokens"] == 2
+
+
+
+
 
 
 
